@@ -23,15 +23,19 @@ from cryspy_editor.widgets.assistant_agent import (
     form_steps_text,
 )
 from cryspy_editor.widgets.assistant_commands import (
+    GREETING_TEXT,
     form_capabilities_text,
     is_capability_question,
+    is_greeting,
     parse_command,
     parse_command_arguments,
     take_recipe_names,
 )
 from cryspy_editor.widgets.assistant_dialog import ALL_INFORMATION, Dialog, is_cancel
+from cryspy_editor.widgets.assistant_language import translate_to_english
 from cryspy_editor.widgets.assistant_tools import (
     D_TOOLS,
+    add_request_methods,
     form_object_recipes_text,
     form_recipes_text,
     form_tools_text,
@@ -71,12 +75,20 @@ ANSWER_KEYS = ("answer", "message", "reply", "text")  # the answer in the reply 
 # actions that start the agent loop (assistant_agent.py): a recipe of CrysPy,
 # or a task whose next steps depend on the results
 STEP_BY_STEP = "work_step_by_step"
+# CrysPy tool that refines parameters one by one and keeps those that improve the fit
+ONE_BY_ONE = "refine_one_by_one"
 WRITE_RECIPE = "get_recipe_guide"  # a recipe for the CookBook written from the words of the user
 AGENT_ACTIONS = ("get_recipe", "use_recipe", STEP_BY_STEP, WRITE_RECIPE, ASK_ACTION)
 NO_MODEL = ("No model is loaded (AI assistant -> Load model). Without it type @name to run a recipe "
             "or an action of CrysPy, or ask 'what can you do?'.")
 NOTHING_DONE = ("Nothing is done: no action of the assistant was run for this request. Ask in other words, "
                 "or do it in the window of CrysPy Editor.")
+# the beginning of the result of get_help that found nothing (cryspy.get_help)
+NOTHING_IN_HELP = "Nothing is found in CrysPy help"
+# a request about the assistant itself (its skills), not about CrysPy
+RE_ABOUT_ASSISTANT = re.compile(
+    r"\b(you|your|yourself|assistant)\b|\b(ты|тебя|тебе|вы|вас|ассистент\w*)\b|\b(tu|toi|vous|du|dich)\b",
+    re.IGNORECASE)
 # an answer that reports a change (English, Russian, French, German): without
 # an action that made it, it is not shown (claims_done)
 RE_DONE = re.compile(
@@ -193,9 +205,8 @@ def form_system_prompt(cryspy_object=None) -> str:
         s_recipe = f"""
 
 A task of several steps where the next step depends on the results (e.g. a
-step-by-step refinement) is done one action at a time. When the user describes
-the steps or the rule of decisions himself (e.g. "refine each parameter in turn
-and keep it if chi_sq gets better"), give the single action "{STEP_BY_STEP}" {{}}:
+step-by-step refinement) is done one action at a time.{form_one_by_one_rule()} When the user describes
+the steps or the rule of decisions himself, give the single action "{STEP_BY_STEP}" {{}}:
 the steps of the user are followed, never a recipe instead of them. When the
 user only names the task (e.g. "refine the structure step by step"), give the
 single action "get_recipe" with the name of the recipe that fits. Recipes:
@@ -219,20 +230,22 @@ To do what the user asks, choose the actions of CrysPy, done in their order:
 {form_tools_text()}
 
 A request of several parts (e.g. refine the cell and then refine) has one
-action for each part. A greeting or a question about scientific things needs
-no action. When the user asks how to describe something in rcif or what a
+action for each part. A greeting, a question about you (what you can do) or
+about scientific things needs no action: the help of CrysPy ("get_help") is
+about CrysPy, not about you. When the user asks how to describe something in rcif or what a
 category means (thermal vibrations, multipoles, extinction, twins, ...), use
 the action "get_help" and answer from its text only. A question about the
 opened file (parameters, cell, chi-square, structure) is answered by an
 action, never from the chat: the values in the chat may be old or wrong. In
 the answers name the menus and windows of CrysPy Editor, never the actions.
 Answer in the language of the user. Never invent results: use the actions.
-Nothing is changed without an action: when no action does what the user
-asks, give no action and say that you cannot do it (and where in CrysPy
-Editor it is done); never write that something is done, applied or set.{form_methods_rule()}{s_recipe}
+Nothing is changed without an action: when no action and no method of the
+file (call_method; those that fit the request are given after it) does what
+the user asks, give no action and say that you cannot do it (and where in CrysPy
+Editor it is done); never write that something is done, applied or set.{form_methods_rule()}{form_documents_rule()}{s_recipe}
 
 Respond ONLY with a JSON object:
-{{"actions": [{{"action": "<one of: {', '.join(take_action_names())}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}
+{{"actions": [{{"action": "<{form_action_name_hint()}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}
 
 Examples (request: actions):
 - how to describe thermal vibrations?:
@@ -255,6 +268,12 @@ Examples (request: actions):
   [{{"action": "add_crystal_from_cod", "arguments": {{"formula": "Al"}}}}]{form_agent_examples()}"""
 
 
+def form_documents_rule() -> str:
+    """Rule of the search in the documents of the user (assistant_documents)."""
+    from cryspy_editor.widgets.assistant_documents import form_documents_rule as form_rule
+    return form_rule()
+
+
 def form_methods_rule() -> str:
     """The rule for the methods of the objects (CrysPy tools list_methods,
     call_method): an operation the user names that is not an action."""
@@ -267,6 +286,19 @@ that is not an action is looked up with "list_methods" {"pattern": "<a word of
 it>"} and done with "call_method" {"method": "<name>", <its arguments>}."""
 
 
+def form_one_by_one_rule() -> str:
+    """The rule for a selection of parameters one by one (CrysPy tool
+    refine_one_by_one, newer than 0.17): the tool runs the whole loop."""
+    if ONE_BY_ONE not in D_TOOLS:
+        return ""
+    return f"""
+When the user asks to refine parameters one by one (in turn) and keep each one
+only if chi_sq gets better (and/or no high correlation appears), otherwise fix
+it, give the single action "{ONE_BY_ONE}" with the pattern of the parameters
+('*' for all parameters; rejected_value 0 only for magnetic moments, whose
+rejected values should be zero); it does the whole loop and reports every decision."""
+
+
 def form_write_recipe_rule() -> str:
     """The rule of the first reply for a request to write a recipe."""
     if WRITE_RECIPE not in D_TOOLS:
@@ -277,12 +309,28 @@ algorithm described in words, give the single action "{WRITE_RECIPE}" {{}}: the
 recipe is written step by step, with questions to the user when needed."""
 
 
+def form_action_name_hint() -> str:
+    """What the "action" of the answer is: the names are listed with the
+    actions above, repeating them costs the context of small models."""
+    l_extra = [name for name in take_action_names() if name not in D_TOOLS]
+    if l_extra:
+        return f"name of an action above, or {', '.join(l_extra)}"
+    return "name of an action above"
+
+
 def take_action_names() -> list:
     """Names of the actions of the first reply of the model."""
     l_name = list(D_TOOLS)
     if "get_recipe" in D_TOOLS:
         l_name.append(STEP_BY_STEP)
     return l_name
+
+
+def form_one_by_one_example() -> str:
+    if ONE_BY_ONE in D_TOOLS:
+        return (f'[{{"action": "{ONE_BY_ONE}", "arguments": '
+                '{"pattern": "atom_site_moment", "rejected_value": 0}}]')
+    return f'[{{"action": "{STEP_BY_STEP}", "arguments": {{}}}}]'
 
 
 def form_agent_examples() -> str:
@@ -292,7 +340,7 @@ def form_agent_examples() -> str:
 - refine the structure step by step:
   [{{"action": "get_recipe", "arguments": {{"name": "refine_structure"}}}}]
 - go through the parameters one by one, refine each and keep it only if chi_sq gets better:
-  [{{"action": "{STEP_BY_STEP}", "arguments": {{}}}}]"""
+  {form_one_by_one_example()}"""
     if "suggest_recipes" in D_TOOLS:
         s_out += """
 - analyse all the data of the file by the recipes:
@@ -604,6 +652,7 @@ class Assistant:
         result), ...], "flag_object_changed": the CrysPy object was
         modified, "question": the assistant asks a question (a tool returned
         an assistant_dialog.Dialog); the next request is its answer}."""
+        self.flag_stop = False  # a Stop of an earlier request does not stop this one
         if self.dialog is not None:
             return self.answer_dialog(question, on_action, on_step)
         if is_capability_question(question):
@@ -614,14 +663,19 @@ class Assistant:
         if command is not None:
             return self.run_command(command[0], command[1], question, cryspy_object, on_action, on_step)
         if self.model is None:
-            return {"text": NO_MODEL, "actions": [], "flag_object_changed": False, "question": False}
+            text = f"{GREETING_TEXT}\n{NO_MODEL}" if is_greeting(question) else NO_MODEL
+            return {"text": text, "actions": [], "flag_object_changed": False, "question": False}
+        # the methods, procedures and the help are found by English words: a request
+        # in another language is rewritten in English, the history keeps the user's words
+        request_en = translate_to_english(self.model, question)
         messages = [{"role": "system", "content": form_system_prompt(cryspy_object)}]
         messages.extend(self.history[-MAX_HISTORY_MESSAGES:])
-        messages.append({"role": "user", "content": question})
+        messages.append({"role": "user", "content": add_request_methods(question, cryspy_object, request_en)})
         raw = self.model.chat(messages, flag_json=True)
         decision = take_decision(raw)
         if any(action in AGENT_ACTIONS for action, _ in decision["actions"]) and "get_recipe" in D_TOOLS:
-            return self.ask_step_by_step(question, cryspy_object, decision["actions"], on_action, on_step)
+            return self.ask_step_by_step(question, cryspy_object, decision["actions"], on_action, on_step,
+                                         request_en=request_en)
         answer = decision["answer"]
         l_action, l_done = [], []
         flag_object_changed = False
@@ -634,7 +688,7 @@ class Assistant:
                     continue
                 l_done.append(key)
                 if action == "get_help" and not arguments.get("query"):
-                    arguments = dict(arguments, query=question)
+                    arguments = dict(arguments, query=request_en)
                 if is_request_tool(action):
                     arguments = dict(arguments, request=question)
                 if on_action is not None:
@@ -663,12 +717,25 @@ class Assistant:
                 'actions only: {"actions": [...]}.')})
             raw = self.model.chat(messages, flag_json=True)
             l_todo = take_decision(raw)["actions"]
+        # "hi" or "what else do you know?" sent to 'get_help' by the model: the help is about
+        # CrysPy, not about the assistant, which describes itself
+        if self.dialog is None and l_action and all(action == "get_help" for action, _, _ in l_action):
+            text = None
+            if is_greeting(question) or is_greeting(request_en):
+                text = GREETING_TEXT
+            elif (RE_ABOUT_ASSISTANT.search(question) or RE_ABOUT_ASSISTANT.search(request_en)) and all(
+                    result.startswith(NOTHING_IN_HELP) for _, _, result in l_action):
+                text = form_capabilities_text()
+            if text is not None:
+                self._remember(question, text)
+                return {"text": text, "actions": [], "flag_object_changed": False, "question": False}
         # the answer was written before the results: not when an action failed
         flag_failed = any(result.startswith("Error") for _, _, result in l_action)
         if self.dialog is None and not flag_failed and announces_more(answer) and "get_recipe" in D_TOOLS:
             # "I will check ... and add ...": the work goes on step by step from these results
             return self.ask_step_by_step(question, cryspy_object, [], on_action, on_step,
-                                         l_done=l_action, flag_changed=flag_object_changed)
+                                         l_done=l_action, flag_changed=flag_object_changed,
+                                         request_en=request_en)
         if flag_failed or self.dialog is not None:  # the questions are the answer
             answer = ""
         # a change is never reported without an action that made it
@@ -751,15 +818,18 @@ class Assistant:
     def ask_step_by_step(self, question: str, cryspy_object, l_first: list,
                          on_action: Optional[Callable] = None,
                          on_step: Optional[Callable] = None, l_done: Optional[list] = None,
-                         flag_changed: bool = False) -> dict:
+                         flag_changed: bool = False, request_en: Optional[str] = None) -> dict:
         """The request is done by the agent loop (assistant_agent.Agent):
         one action at a time, each chosen after the result of the previous
         one. l_first: the actions chosen already (get_recipe); l_done:
         [(name, arguments, result)] of the actions done already for this
         request (flag_changed: they changed the object). on_step(text):
         the steps are shown to the user as they go; the reply then has only
-        the end (its "text"), the history of the chat keeps all."""
+        the end (its "text"), the history of the chat keeps all. request_en:
+        the request in English when it was translated already."""
         self.flag_stop = False
+        if request_en is None:
+            request_en = translate_to_english(self.model, question)
         l_first = [(action, arguments) for action, arguments in l_first
                    if action in AGENT_ACTIONS and action != STEP_BY_STEP][:1]
         max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
@@ -769,7 +839,8 @@ class Assistant:
         elif l_first[0][0] == WRITE_RECIPE:  # writing a recipe changes nothing in the file
             l_action = [action for action in l_action if not D_TOOLS[action].flag_object_changed]
         agent = Agent(self.model, run_tool, l_action, take_json_object, max_steps=max_steps)
-        out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:], question,
+        out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
+                        add_request_methods(question, cryspy_object, request_en),
                         cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
                         l_first=l_first, on_step=on_step, l_done=l_done)
         out["flag_object_changed"] = out["flag_object_changed"] or flag_changed

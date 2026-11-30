@@ -34,11 +34,12 @@ from cryspy import (
 from cryspy import L_DATA_CLASS, L_ITEM_CLASS, L_LOOP_CLASS
 
 
-from cryspy_editor.widgets.w_function import WFunction
 from cryspy_editor.widgets.w_constraint_dialog import ConstraintDialog
 from cryspy_editor.widgets.w_parameters_dialog import ParametersDialog
 from cryspy_editor.widgets.w_procedure_dialog import (
+    ArgumentsDialog,
     ProcedureDialog,
+    split_arguments,
     form_tooltip,
     is_autorun,
     take_description,
@@ -49,6 +50,7 @@ from cryspy_editor.widgets.w_editcif import (
 from cryspy_editor.widgets.w_textedit import WTextEdit
 from cryspy_editor.widgets.matplotlib_g import Graph
 from cryspy.procedure_assistant.parameters import take_parameter_records, is_number
+from cryspy.procedure_assistant.procedures import parse_docstring
 from cryspy_editor.widgets.w_structure_view import (
     WStructureView, has_structure_view)
 from cryspy_editor.widgets.cryspy_objects import (
@@ -62,6 +64,8 @@ from cryspy_editor.widgets.ui_assistant import AssistantController
 
 from cryspy_editor.cl_thread import CThread
 from cryspy_editor.history import RcifHistory
+from cryspy_editor.method_groups import group_methods
+
 from cryspy_editor.settings import (
     take_settings, save_settings, add_recent_file)
 from cryspy_editor import update_check
@@ -77,6 +81,10 @@ import os, sys, subprocess
 STOP_SHORTCUT = "Ctrl+."
 STOP_SHORTCUT_TEXT = "Cmd+. or Esc" if sys.platform == "darwin" else "Ctrl+. or Esc"
 
+
+
+# label of the states kept before the requests to the AI assistant (History)
+ASSISTANT_LABEL = "AI assistant request"
 
 def open_file_wm(filename):
     if sys.platform == "win32":
@@ -762,8 +770,8 @@ class CMainWindow(QMainWindow):
                     f_action.setToolTip(form_tooltip(d_procedure))
                     f_action.setStatusTip(d_procedure["summary"])
                     f_action.triggered.connect(
-                        lambda: self.object_to_procedure(self.press_procedure)
-                    )
+                        lambda checked=False, func=func:
+                        self.press_procedure(func))
                     menu_cryspy.addAction(f_action)
                     continue
                 if key.lower().startswith(func.__name__.split("_")[0].lower()):
@@ -785,14 +793,9 @@ class CMainWindow(QMainWindow):
                     f_action.setToolTip(func.__doc__)
                     f_action.setStatusTip(func.__doc__.strip().split("\n")[0])
                 f_action.triggered.connect(
-                    lambda: self.object_to_procedure(self.press_procedure)
-                )
+                    lambda checked=False, func=func:
+                    self.press_procedure(func))
                 menu_cryspy.addAction(f_action)
-
-    def object_to_procedure(self, procedure):
-        f_action = self.sender()
-        func_to_do = f_action.object
-        procedure(func_to_do)
 
     # procedures which is sended to  local classes to have connection with whole object
     def press_procedure(self, procedure):
@@ -806,9 +809,40 @@ class CMainWindow(QMainWindow):
             self.cthread.arguments = (self.rcif_object,)
             self.cthread.start()
         else:
-            self.w_function.set_function(
-                procedure, self.cthread, globaln=self.rcif_object
-            )
+            self.run_function_with_dialog(procedure)
+
+    def run_object_function(self, function):
+        """Run a method of an object (menu Methods of the object panel) in
+        a separate window, as the procedures of the menus."""
+        d_procedure = take_description(function)
+        if d_procedure is not None:
+            self.run_described_procedure(function, d_procedure)
+        else:
+            self.run_function_with_dialog(function)
+
+    def run_function_with_dialog(self, function):
+        """Run a function that CrysPy does not describe: its parameters are
+        asked in ArgumentsDialog, at once when it needs none."""
+        if self.cthread.isRunning():
+            return
+        self.apply_cif_edits()
+        dialog = ArgumentsDialog(function, self.rcif_object, self)
+        if len(dialog.d_widget) == 0:
+            d_argument = dialog.take_arguments()
+        else:
+            if dialog.exec_() != QtWidgets.QDialog.Accepted:
+                return
+            d_argument = dialog.arguments()
+        arguments, d_kwarg = split_arguments(function, d_argument)
+        if len(d_kwarg) != 0:
+            function_to_run = function
+
+            def function(*args):
+                return function_to_run(*args, **d_kwarg)
+            function.__name__ = getattr(function_to_run, "__name__", "function")
+        self.cthread.function = function
+        self.cthread.arguments = arguments
+        self.cthread.start()
 
     def run_described_procedure(self, procedure, d_procedure: dict):
         """Run a procedure described by CrysPy: at once when it needs only
@@ -816,8 +850,8 @@ class CMainWindow(QMainWindow):
         if self.cthread.isRunning():
             return
         self.apply_cif_edits()  # the items of the form are taken from the current object
-        if is_autorun(d_procedure):
-            arguments = (self.rcif_object,)
+        if is_autorun(d_procedure):  # the object only, or nothing (a method)
+            arguments = tuple(self.rcif_object for _ in d_procedure["parameters"])
         else:
             dialog = ProcedureDialog(procedure, d_procedure, self.rcif_object, self)
             if dialog.exec_() != QtWidgets.QDialog.Accepted:
@@ -1149,11 +1183,6 @@ class CMainWindow(QMainWindow):
         widget_main = QtWidgets.QWidget(self)
         layout_main = QtWidgets.QVBoxLayout()
 
-        # First
-        self.w_function = WFunction(widget_main)
-        layout_main.addWidget(self.w_function)
-
-        # Second
         w_splitter = QtWidgets.QSplitter(widget_main)
 
         # Panel from left site
@@ -1187,7 +1216,7 @@ class CMainWindow(QMainWindow):
 
     def take_rcif_object(self):
         self.apply_cif_edits()
-        self.remember("AI assistant request")
+        self.remember(ASSISTANT_LABEL)
         return getattr(self, "rcif_object", None)
 
     def remember(self, label: str):
@@ -1239,6 +1268,18 @@ class CMainWindow(QMainWindow):
             f"The object is as it was {entry.title()}.\n"
             "Save the file to keep it.")
         self.print_object_info()
+
+    def undo_assistant_change(self) -> bool:
+        """Go back to the state before the last request to the AI assistant
+        (kept by take_rcif_object); False when there is nothing to undo."""
+        if self.cthread.isRunning():
+            return False
+        l_entry = [entry for entry in self.history.entries if entry.label == ASSISTANT_LABEL]
+        rcif_object = getattr(self, "rcif_object", None)
+        if not l_entry or rcif_object is None or l_entry[-1].text == rcif_object.to_cif():
+            return False
+        self.restore_history(l_entry[-1])
+        return True
 
     def assistant_object_changed(self):
         self.renew_w_object_panel()
@@ -1384,31 +1425,22 @@ class CMainWindow(QMainWindow):
             act_paste_from_clipboard.triggered.connect(self.do_function)
             menu.addAction(act_paste_from_clipboard)
 
-        method_names = [
-            _1
+        d_method = {
+            _1: _2
             for _1, _2 in type(item).__dict__.items()
             if ((type(_2) == FunctionType) & (not (_1.startswith("_"))))
-        ]
+        }
+        l_group = group_methods(d_method)
 
-        if len(method_names) != 0:
+        if len(l_group) != 0:
             menu_methods = menu.addMenu("Methods")
-            for name in method_names:
-                func = getattr(item, name)
-                l_param = [
-                    _
-                    for _ in func.__code__.co_varnames[
-                        : func.__code__.co_argcount
-                    ]
-                    if _ != "self"
-                ]
-                s_par = ""
-                if len(l_param) > 0:
-                    s_par = ", ".join(l_param)
-                s_val = f"{name:}({s_par:})"
-                action_method = QtWidgets.QAction(s_val, menu_methods)
-                action_method.way_item = way_item
-                action_method.triggered.connect(self.do_function)
-                menu_methods.addAction(action_method)
+            for title, names in l_group:
+                if title is None:
+                    menu_group = menu_methods
+                else:
+                    menu_group = menu_methods.addMenu(title)
+                for name in names:
+                    self.add_action_method(menu_group, item, name, way_item)
 
         if isinstance(item, (LoopN, ItemN)):
             qaction = QtWidgets.QAction("Refine all variables", menu)
@@ -1457,7 +1489,7 @@ class CMainWindow(QMainWindow):
                 item = take_item(self.rcif_object, way_item)
             if item is not None:
                 func = getattr(item, func_name)
-                self.w_function.set_function(func, self.cthread)
+                self.run_object_function(func)
         else:
             if name == "Delete":
                 way_item = sender.way_item
@@ -1581,6 +1613,44 @@ class CMainWindow(QMainWindow):
         if text_before is not None:
             self.history.push(label, text_before)
         self.renew_w_object_panel()
+
+    def add_action_method(self, menu: QtWidgets.QMenu, item, name: str,
+                          way_item: tuple):
+        """Action "name(arguments)" of a method of the item in the menu."""
+        func = getattr(item, name)
+        l_param = [
+            _
+            for _ in func.__code__.co_varnames[: func.__code__.co_argcount]
+            if _ != "self"
+        ]
+        s_val = f"{name:}({', '.join(l_param):})"
+        action_method = QtWidgets.QAction(s_val, menu)
+        action_method.way_item = way_item
+        # tooltip as in the menus of CrysPy procedures: from the docstring
+        d_procedure = take_description(func)
+        if d_procedure is not None:
+            action_method.setToolTip(form_tooltip(d_procedure))
+            action_method.setStatusTip(d_procedure["summary"])
+        elif func.__doc__ is not None and func.__doc__.strip() != "":
+            d_doc = parse_docstring(func.__doc__)  # without the "Menu:" line
+            action_method.setToolTip(
+                (d_doc["summary"] + "\n\n" + d_doc["description"]).strip())
+            action_method.setStatusTip(d_doc["summary"])
+        # the slot takes the method from its arguments, not from self.sender()
+        action_method.triggered.connect(
+            lambda checked=False, way_item=way_item, name=name:
+            self.run_method_of_item(way_item, name))
+        menu.setToolTipsVisible(True)
+        menu.addAction(action_method)
+
+    def run_method_of_item(self, way_item: tuple, name: str):
+        """Run the method "name" of the item at way_item (menu Methods)."""
+        if way_item == ():
+            item = self.rcif_object
+        else:
+            item = take_item(self.rcif_object, way_item)
+        if item is not None:
+            self.run_object_function(getattr(item, name))
 
     def add_action_new_item(self, menu: QtWidgets.QMenu, prefix: str,
                             cls_item, way_item: tuple):

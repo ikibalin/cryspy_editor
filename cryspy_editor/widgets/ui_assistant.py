@@ -5,10 +5,12 @@ The structure is the one of ui_assistant.py of PyColl5.
 """
 import html
 import os
+import time
 import traceback
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import QObject, QThread, pyqtSignal
+from cryspy_editor import error_guard
 
 from cryspy_editor.widgets.assistant import (
     DEFAULT_SETTINGS,
@@ -20,6 +22,7 @@ from cryspy_editor.widgets.assistant import (
     take_settings,
 )
 from cryspy_editor.widgets.assistant_commands import COMMAND_PREFIX, form_completions
+from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
     D_SOURCE_NAMES,
@@ -33,6 +36,13 @@ from cryspy_editor.widgets.assistant_models import (
     take_gguf_thinking,
     take_ollama_capabilities,
     take_ollama_context,
+)
+from cryspy_editor.widgets.assistant_documents import (
+    FLAG_DOCUMENTS,
+    KEY_FOLDER,
+    close_embedding,
+    init_documents,
+    take_document_folder,
 )
 from cryspy_editor.widgets.recipe_editor import init_user_recipe_folder
 
@@ -411,8 +421,37 @@ class LoadWorker(QObject):
             # kept here too: shutdown frees it if the window never gets it
             self.assistant = Assistant(create_model(self.d_model, self.settings))
             self.finished.emit(self.assistant)
-        except Exception as e:
+        except BaseException as e:  # noqa: BLE001 - the thread must end with a signal
+            traceback.print_exc()
             self.error.emit(f"{type(e).__name__}: {e}")
+
+
+# the progress of a long action is shown at most every PROGRESS_INTERVAL s
+PROGRESS_INTERVAL = 0.5
+
+
+def form_progress_text(info: dict) -> str:
+    """Placeholder text of an iteration of a long action ('Stop' ends it)."""
+    if info.get("label"):  # index_documents: "Reading documents 3/40"
+        s_step = f" {info.get('step', 0)}/{info['n_step']}" if info.get("n_step") else ""
+        return f"{info['label']}{s_step} ... (Stop ends it)"
+    ls_out = [f"Iteration {info['iteration']}" if "iteration" in info else "Working"]
+    if info.get("n_step"):  # refine_one_by_one: the parameter being tried
+        ls_out.insert(0, f"Parameter {info.get('step', 0)}/{info['n_step']}")
+    if info.get("chi_sq_per_n") is not None:
+        ls_out.append(f"chi²/n = {float(info['chi_sq_per_n']):.4g}")
+    return ", ".join(ls_out) + " ... (Stop ends it)"
+
+
+def take_link(text: str, token: int, n_link: int):
+    """Number of the button of a link 'act:<token>:<number>' of the last
+    reply, else None (an old button or another link)."""
+    l_part = text.split(":")
+    if len(l_part) != 3 or l_part[0] != "act" or not l_part[1].isdigit() or not l_part[2].isdigit():
+        return None
+    if int(l_part[1]) != token or int(l_part[2]) >= n_link:
+        return None
+    return int(l_part[2])
 
 
 class AskWorker(QObject):
@@ -425,25 +464,38 @@ class AskWorker(QObject):
     action_started = pyqtSignal(str)
     step_text = pyqtSignal(str)  # a step of the work by a recipe, as it goes
     thinking_text = pyqtSignal(str)  # the thinking of the model as it goes, "" starts a reply
+    progress_text = pyqtSignal(str)  # iterations of a long action (refinement)
 
     def __init__(self, assistant: Assistant, question: str, cryspy_object):
         super().__init__()
         self.assistant = assistant
         self.question = question
         self.cryspy_object = cryspy_object
+        self.time_progress = 0.
+
+    def on_progress(self, info: dict):
+        """An iteration of a long action (in the worker thread): shown at
+        most twice a second; Stop ends the action at once (False)."""
+        now = time.monotonic()
+        if now - self.time_progress > PROGRESS_INTERVAL:
+            self.time_progress = now
+            self.progress_text.emit(form_progress_text(info))
+        return not getattr(self.assistant, "flag_stop", False)
 
     def run(self):
         model = self.assistant.model
         if model is not None and hasattr(model, "on_thinking"):
             model.on_thinking = self.thinking_text.emit
+        set_progress(self.on_progress)
         try:
             self.finished.emit(self.assistant.ask(
                 self.question, self.cryspy_object, on_action=self.action_started.emit,
                 on_step=self.step_text.emit))
-        except Exception as e:
+        except BaseException as e:  # noqa: BLE001 - the thread must end with a signal
             traceback.print_exc()
             self.error.emit(f"{type(e).__name__}: {e}")
         finally:
+            set_progress(None)
             if model is not None and hasattr(model, "on_thinking"):
                 model.on_thinking = None
 
@@ -504,8 +556,17 @@ class AssistantWindow(QtWidgets.QWidget):
     signal_object_changed = pyqtSignal()
     signal_model_loaded = pyqtSignal(str)  # model path, empty if failed
 
-    def __init__(self, take_cryspy_object=None, parent=None):
+    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
         super().__init__(parent, QtCore.Qt.Window)
+        # undo() -> bool: the object goes back to the state before the last
+        # change of the assistant; peek_cryspy_object() -> the object, without
+        # keeping its state in History (for the proposed requests)
+        self.undo = undo
+        self.peek_cryspy_object = peek_cryspy_object
+        # buttons in the chat are links "act:<token>:<number>"; only those of
+        # the last reply work (the token changes with every reply)
+        self.link_token = 0
+        self.l_link = []
         self.setWindowTitle(WINDOW_TITLE)
         self.resize(600, 500)
         self.assistant = None
@@ -533,8 +594,14 @@ class AssistantWindow(QtWidgets.QWidget):
         layout.addLayout(layout_title)
 
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Vertical, self)
-        self.history_view = QtWidgets.QTextEdit(self.splitter)
-        self.history_view.setReadOnly(True)
+        # a browser for the links (buttons); a click must not open them as pages
+        self.history_view = QtWidgets.QTextBrowser(self.splitter)
+        self.history_view.setOpenLinks(False)
+        self.history_view.setOpenExternalLinks(False)
+        self.history_view.anchorClicked.connect(self.on_link)
+        # 'Save chat...' in the context menu: no wider title bar
+        self.history_view.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.history_view.customContextMenuRequested.connect(self.show_history_menu)
         self.history_view.setPlaceholderText(EXAMPLES)
         self.thoughts_view = QtWidgets.QPlainTextEdit(self.splitter)
         self.thoughts_view.setReadOnly(True)
@@ -656,6 +723,8 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def show_window(self):
         """Show the window, or raise it if it is already open."""
+        if self.history_view.document().isEmpty():
+            self.show_requests()
         self.show()
         self.raise_()
         self.activateWindow()
@@ -665,6 +734,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def _start_thread(self, worker, on_finished, on_error):
         self.thread = QThread()
+        error_guard.prepare_thread(self.thread)  # 512 KB on macOS by default
         self.worker = worker
         worker.moveToThread(self.thread)
         self.thread.started.connect(worker.run)
@@ -766,6 +836,62 @@ class AssistantWindow(QtWidgets.QWidget):
         self.thoughts_view.clear()
         if self.assistant is not None:
             self.assistant.clear_history()
+        self.show_requests()
+
+    def show_history_menu(self, position):
+        menu = self.history_view.createStandardContextMenu(position)
+        menu.addSeparator()
+        action = menu.addAction("Save chat...")
+        action.setToolTip("Save the chat as a text file (e.g. for the lab notebook)")
+        action.triggered.connect(self.save_chat)
+        menu.exec_(self.history_view.viewport().mapToGlobal(position))
+
+    def save_chat(self):
+        file_name, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save chat", "assistant_chat.txt", "Text files (*.txt *.md);;All files (*)")
+        if not file_name:
+            return
+        try:
+            with open(file_name, "w", encoding="utf-8") as fid:
+                fid.write(self.history_view.toPlainText())
+        except OSError as error:
+            QtWidgets.QMessageBox.warning(self, "Save chat", f"The chat is not saved: {error}")
+
+    def show_requests(self):
+        """Requests proposed for the object as buttons (empty chat)."""
+        cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+        l_request = suggest_requests(cryspy_object)
+        if l_request:
+            self.append_links([("request", label, request) for label, request in l_request],
+                              "You could start with:")
+
+    def append_links(self, l_link: list, title: str = ""):
+        """Buttons under the last message: l_link = [(kind, label, value)];
+        kind "answer" and "request" send value as typed text, "undo" calls
+        undo(). The buttons of earlier messages stop working."""
+        self.link_token += 1
+        self.l_link = list(l_link)
+        ls_html = [f"<a href='act:{self.link_token}:{number}' style='text-decoration: none'>"
+                   f"[{html.escape(label)}]</a>" for number, (_, label, _) in enumerate(l_link)]
+        s_title = f"{html.escape(title)} " if title else ""
+        self.history_view.append(f"<p>{s_title}{'&nbsp;&nbsp;'.join(ls_html)}</p>")
+        self.history_view.moveCursor(QtGui.QTextCursor.End)
+
+    def on_link(self, url):
+        """A click on a button of the chat."""
+        link = take_link(url.toString(), self.link_token, len(self.l_link))
+        if link is None or self.is_busy():
+            return
+        kind, label, value = self.l_link[link]
+        self.l_link = []  # one click per reply
+        if kind == "undo":
+            if self.undo is not None and self.undo():
+                self.append_history("You", label)
+                self.append_history("AI", "The object is as it was before the last change of the assistant "
+                                          "(History menu has all states).")
+            return
+        self.input_line.setText(value)
+        self.on_send()
 
     def append_history(self, role: str, text: str):
         # escape: replies contain CIF text and '<' signs
@@ -797,6 +923,7 @@ class AssistantWindow(QtWidgets.QWidget):
             lambda action: self.input_line.setPlaceholderText(f"Running '{action}'... (Stop ends the work)"))
         worker.step_text.connect(self.append_step)
         worker.thinking_text.connect(self.append_thinking)
+        worker.progress_text.connect(self.input_line.setPlaceholderText)
         self._start_thread(worker, self.on_reply, self.on_error)
 
     def on_stop(self):
@@ -813,9 +940,18 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def on_reply(self, result: dict):
         self.append_history("AI", result["text"])
-        self._ready_for_input(bool(result.get("question", False)))
+        flag_question = bool(result.get("question", False))
+        self._ready_for_input(flag_question)
+        l_link = []
+        dialog = getattr(self.take_assistant(), "dialog", None)
+        if flag_question and dialog is not None and hasattr(dialog, "current_options"):
+            l_link = [("answer", label, answer) for label, answer in dialog.current_options()]
         if result.get("flag_object_changed", False):
+            if self.undo is not None:
+                l_link.append(("undo", "Undo this change", ""))
             self.signal_object_changed.emit()
+        if l_link:
+            self.append_links(l_link)
 
     def on_error(self, msg: str):
         self.append_history("Error", msg)
@@ -836,11 +972,16 @@ class AssistantController(QObject):
         self.main_window = main_window
         self.d_setup = d_setup
         self.save_settings = save_settings
-        self.window = AssistantWindow(take_cryspy_object=take_cryspy_object, parent=main_window)
+        self.window = AssistantWindow(
+            take_cryspy_object=take_cryspy_object, parent=main_window,
+            undo=getattr(main_window, "undo_assistant_change", None),
+            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
         self.recipe_dialog = None
+        self.documents_dialog = None
         init_user_recipe_folder()
+        init_documents(d_setup)
         app = QtWidgets.QApplication.instance()
         if app is not None:
             # also when the program quits without closing the main window
@@ -862,7 +1003,29 @@ class AssistantController(QObject):
         recipes_action.setStatusTip(
             "Read, write and edit the recipes: the steps of typical analyses the assistant follows.")
         recipes_action.triggered.connect(self.show_recipes)
+        documents_action = menu_ai.addAction("Documents...")
+        documents_action.setStatusTip(
+            "The folder of your papers, books and reports the assistant searches and cites, "
+            "and the embedding model for the search by meaning.")
+        documents_action.triggered.connect(self.show_documents)
+        documents_action.setEnabled(FLAG_DOCUMENTS)
         return menu_ai
+
+    def show_documents(self):
+        from cryspy_editor.widgets.documents_dialog import DocumentsDialog
+        self.sync_document_folder()
+        if self.documents_dialog is None:
+            self.documents_dialog = DocumentsDialog(self.d_setup, self.save_settings, parent=self.main_window)
+        self.documents_dialog.show()
+        self.documents_dialog.raise_()
+
+    def sync_document_folder(self):
+        """Keep the folder of documents given in the chat (search_documents
+        asks it when none is set) for the next session."""
+        folder = take_document_folder()
+        if folder is not None and folder != self.d_setup.get(KEY_FOLDER, ""):
+            self.d_setup[KEY_FOLDER] = folder
+            self.save_settings()
 
     def show_recipes(self):
         from cryspy_editor.widgets.recipe_editor import RecipeEditorDialog
@@ -940,8 +1103,13 @@ class AssistantController(QObject):
 
     def shutdown(self):
         """Free the model before the program exits."""
+        if self.documents_dialog is not None:
+            self.documents_dialog.wait()
         self.window.shutdown()
+        close_embedding()
 
     def save_window_state(self):
-        """Remember for the next session whether the window is open."""
+        """Remember for the next session whether the window is open (and
+        the folder of documents given in the chat)."""
+        self.sync_document_folder()
         self.d_setup["assistant_window_visible"] = self.window.isVisible()

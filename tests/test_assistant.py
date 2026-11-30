@@ -134,7 +134,9 @@ def test_error_stays_after_retries():
 
 
 def test_help_from_cryspy():
-    assistant = make_assistant([reply(("get_help", {"query": "multipoles"})),
+    # a request in another language is rewritten in English first (one call)
+    assistant = make_assistant(["How to describe multipoles?",
+                                reply(("get_help", {"query": "multipoles"})),
                                 reply(answer="Use atom_rho_multipole.")])
     l_called = []
     result = assistant.ask("как описать мультиполи?", None, on_action=l_called.append)
@@ -285,7 +287,7 @@ def test_assistant_is_a_window_of_its_own(qapp):
     try:
         menu = controller.init_menu(main_window.menuBar())
         assert [action.text() for action in menu.actions() if not action.isSeparator()] == \
-            ["Load model (GGUF file or Ollama)...", "Show assistant", "Unload model", "CookBook..."]
+            ["Load model (GGUF file or Ollama)...", "Show assistant", "Unload model", "CookBook...", "Documents..."]
         window = controller.window
         assert window.windowTitle() == "AI Assistant / CrysPy Editor"
         assert window.windowFlags() & QtCore.Qt.Window
@@ -435,6 +437,20 @@ def test_prompt_tells_how_to_call_methods_of_objects():
     assert '"list_methods" {"pattern"' in prompt and '"action": "call_method"' in prompt
 
 
+def test_prompt_sends_one_by_one_requests_to_the_tool_of_cryspy():
+    """'Refine X one by one, keep it if chi_sq is reduced' is one action of
+    CrysPy (refine_one_by_one) when CrysPy has it, else the agent loop."""
+    from cryspy_editor.widgets import assistant as module
+    prompt = module.form_system_prompt(None)
+    if module.ONE_BY_ONE in module.D_TOOLS:
+        assert f'"action": "{module.ONE_BY_ONE}"' in prompt
+        assert "'*' for all parameters" in prompt
+        from cryspy_editor.widgets.assistant_tools import is_answer_tool
+        assert is_answer_tool(module.ONE_BY_ONE)
+    else:
+        assert module.form_one_by_one_rule() == ""
+
+
 def test_answer_announcing_the_next_step_goes_on_step_by_step():
     """'I will check the attributes and add...' after the first action is not
     the end: the agent loop goes on from its result."""
@@ -461,3 +477,93 @@ def test_answer_announcing_the_next_step_goes_on_step_by_step():
 ])
 def test_announces_more(answer, flag_more):
     assert assistant_module.announces_more(answer) is flag_more
+
+
+RCIF_CRYSTAL = """
+global_
+
+data_mn
+_space_group_name_H-M_alt 'P n m a'
+_cell_length_a 5.5
+_cell_length_b 7.6
+_cell_length_c 5.4
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Mn Mn 0 0 0.5
+"""
+
+
+def test_methods_fitting_the_request_go_with_it():
+    """A model answered "cannot convert to superspace" without looking the
+    methods up: the methods of the file that fit the request are given
+    with it (CrysPy form_matching_methods_text)."""
+    pytest.importorskip("cryspy.procedure_assistant.methods").__dict__.get(
+        "form_matching_methods_text") or pytest.skip("CrysPy without form_matching_methods_text")
+    obj = cryspy.str_to_globaln(RCIF_CRYSTAL)
+    assistant = make_assistant([reply(("call_method", {"method": "convert_to_superspace"}),
+                                      answer="Converted."), "The crystal is converted."])
+    result = assistant.ask("Convert the structure to superspace", obj)
+    first = assistant.model.llm.l_messages[0][-1]["content"]
+    assert first.startswith("Convert the structure to superspace")
+    assert "convert_to_superspace" in first
+    assert obj.crystal_mn.is_attribute("space_group_symop_magn_ssg_operation")
+    assert result["flag_object_changed"]
+    # the history keeps the words of the user only
+    assert all("call_method {" not in message["content"]
+               for message in assistant.history if message["role"] == "user")
+
+
+def test_system_prompt_leaves_room_for_the_history_in_4096_tokens():
+    """The default context of small models: the system prompt (actions and
+    recipes of CrysPy, rules, examples) with the answer (512 tokens) must
+    leave room for the request and the history, else fit_messages cuts it."""
+    from cryspy_editor.widgets.assistant import form_system_prompt
+    n_token = (len(form_system_prompt(cryspy.str_to_globaln(RCIF))) + 3) // 4
+    assert n_token < 4096 - 512 - 300, n_token
+
+
+def test_short_descriptions_of_actions():
+    from cryspy_editor.widgets.assistant_tools import shorten_description
+    assert shorten_description("Set a value, e.g. 'a' to 5. More words.") == "Set a value, e.g. 'a' to 5"
+    assert shorten_description("Refine; then more.") == "Refine"
+    text = shorten_description("word " * 50)
+    assert len(text) <= 115 and text.endswith(" ...")
+
+
+def test_special_actions_are_described_with_the_request():
+    """The prompt describes the general actions; the special ones (e.g.
+    estimate_absorption) are named, and described with a request they fit,
+    so the prompt does not grow with every new tool of CrysPy."""
+    tools = pytest.importorskip("cryspy.procedure_assistant.tools")
+    if not hasattr(tools, "form_matching_tools_text"):
+        pytest.skip("CrysPy without form_matching_tools_text")
+    from cryspy_editor.widgets.assistant_tools import add_request_methods, form_tools_text
+    text = form_tools_text()
+    assert "- refine(" in text and "special actions" in text
+    assert "estimate_absorption" in text and "- estimate_absorption(" not in text
+    question = add_request_methods("Is an absorption correction needed?", None)
+    assert question.startswith("Is an absorption correction needed?")
+    assert "- estimate_absorption(" in question
+    assert add_request_methods("refine the cell", None) == "refine the cell"
+
+
+def test_request_goes_on_when_the_method_hints_fail(monkeypatch):
+    """cryspy 0.21.0 failed to find the categories of a data block of no
+    known type (AttributeError): the hints only help the model, so the
+    request is asked without them."""
+    from cryspy.procedure_assistant import methods
+
+    def fail(*args, **kwargs):
+        raise AttributeError("type object 'DataN' has no attribute 'CLASSES'")
+
+    monkeypatch.setattr(methods, "form_matching_methods_text", fail)
+    assistant = make_assistant([reply(answer="One data block.")])
+    obj = cryspy.str_to_globaln(RCIF)
+    assert assistant.ask("what is loaded?", obj)["text"] == "One data block."
