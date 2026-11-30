@@ -552,3 +552,18 @@ def test_special_actions_are_described_with_the_request():
     assert question.startswith("Is an absorption correction needed?")
     assert "- estimate_absorption(" in question
     assert add_request_methods("refine the cell", None) == "refine the cell"
+
+
+def test_request_goes_on_when_the_method_hints_fail(monkeypatch):
+    """cryspy 0.21.0 failed to find the categories of a data block of no
+    known type (AttributeError): the hints only help the model, so the
+    request is asked without them."""
+    from cryspy.procedure_assistant import methods
+
+    def fail(*args, **kwargs):
+        raise AttributeError("type object 'DataN' has no attribute 'CLASSES'")
+
+    monkeypatch.setattr(methods, "form_matching_methods_text", fail)
+    assistant = make_assistant([reply(answer="One data block.")])
+    obj = cryspy.str_to_globaln(RCIF)
+    assert assistant.ask("what is loaded?", obj)["text"] == "One data block."

@@ -5,6 +5,7 @@ Editor keeps no tools of its own. This module is the counterpart of
 assistant_tools.py of PyColl5, where the actions work on the list of scans.
 """
 import inspect
+import logging
 import re
 from typing import Dict, Optional
 
@@ -15,6 +16,8 @@ from cryspy.procedure_assistant.tools import L_ASSISTANT_TOOLS, AssistantTool
 
 from cryspy_editor.widgets.assistant_dialog import Dialog, Question
 from cryspy_editor.widgets.assistant_language import add_english_request
+
+logger = logging.getLogger(__name__)
 
 D_TOOLS: Dict[str, AssistantTool] = {tool.name: tool for tool in L_ASSISTANT_TOOLS}
 # CrysPy reports the progress of long actions (newer than 0.17)
@@ -126,7 +129,11 @@ def form_request_methods_text(cryspy_object, request: str) -> str:
         from cryspy.procedure_assistant.methods import form_matching_methods_text
     except ImportError:  # older CrysPy
         return ""
-    return form_matching_methods_text(cryspy_object, request)
+    try:
+        return form_matching_methods_text(cryspy_object, request)
+    except Exception:  # the hints only help the model: the request goes on without them
+        logger.exception("The methods matching the request were not found")
+        return ""
 
 
 def add_request_methods(question: str, cryspy_object, request_en: Optional[str] = None) -> str:
