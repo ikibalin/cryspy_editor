@@ -43,6 +43,7 @@ RE_CAPABILITY = re.compile(
     rf"^\s*({S_GREETING}\s*[,.!]*\s*)?{S_PLEASE}({S_CAPABILITY}){S_TARGET}\s*[?!.]*\s*$", re.IGNORECASE)
 RE_GREETING = re.compile(rf"^\s*{S_GREETING}(\s+(there|all|everyone|всем))?\s*[,.!)]*\s*$", re.IGNORECASE)
 N_MAX_DESCRIPTION = 90
+RECIPE_LABEL = "recipe: "
 
 
 def take_recipes() -> list:
@@ -103,7 +104,9 @@ def shorten(text: str, n_max: int = N_MAX_DESCRIPTION) -> str:
 def form_completions() -> List[Tuple[str, str]]:
     """('@name', short description) of the recipes, then of the actions,
     for the hints of the input line."""
-    l_out = [(f"{COMMAND_PREFIX}{recipe.name}", f"recipe: {shorten(recipe.title)}")
+    # the label 'recipe: ' is counted in the length of the description
+    l_out = [(f"{COMMAND_PREFIX}{recipe.name}",
+              f"{RECIPE_LABEL}{shorten(recipe.title, N_MAX_DESCRIPTION - len(RECIPE_LABEL))}")
              for recipe in take_recipes()]
     l_recipe = [name for name, _ in l_out]
     l_out.extend((f"{COMMAND_PREFIX}{name}", shorten(getattr(tool, "description", "")))
