@@ -16,7 +16,7 @@ import json
 from typing import Callable, List, Optional
 
 MAX_AGENT_STEPS = 12  # actions for one request by default (setting "max_steps")
-MAX_SAME_CALLS = 2  # the same action with the same arguments
+MAX_SAME_CALLS = 2  # the same action with the same arguments while the object is not changed by another one
 MAX_ERRORS_IN_ROW = 3  # failed actions one after another
 N_MAX_OBSERVATION = 1500  # characters of the result of the last actions
 N_MAX_OLD_OBSERVATION = 300  # characters of the results of older actions
@@ -60,6 +60,18 @@ def form_step_schema(l_action: List[str]) -> dict:
         },
         "required": ["thought", "action"],
     }
+
+
+def form_call_key(action: str, arguments: dict) -> tuple:
+    return action, json.dumps(arguments, sort_keys=True, default=str)
+
+
+def forget_calls_before_change(l_call: list, key: tuple):
+    """The action of key changed the object: the calls before it may be done
+    again (a recipe refines after every change of the marked parameters,
+    reads the parameters after a refinement); only the repeats of this
+    action itself are still counted, so a loop of it is stopped."""
+    l_call[:] = [key_call for key_call in l_call if key_call == key]
 
 
 def take_step_reply(raw: str, take_json_object: Callable) -> dict:
@@ -142,7 +154,7 @@ class Agent:
         for action, arguments, result in (l_done or []):
             messages.append({"role": "assistant", "content": json.dumps(
                 {"thought": "", "action": action, "arguments": arguments})})
-            self.state["l_call"].append((action, json.dumps(arguments, sort_keys=True, default=str)))
+            self.state["l_call"].append(form_call_key(action, arguments))
             if on_step is not None:
                 on_step(form_step_start_text(len(self.state["l_step"]) + 1, "", action))
             self._observe("", action, arguments, result, on_step)
@@ -161,8 +173,10 @@ class Agent:
         state = self.state
         state["waiting"] = False
         thought, action, arguments, _ = state["l_step"].pop()
-        state["flag_object_changed"] = state["flag_object_changed"] or (
-            flag_changed and not result.startswith("Error"))
+        flag_changed = flag_changed and not result.startswith("Error")
+        state["flag_object_changed"] = state["flag_object_changed"] or flag_changed
+        if flag_changed:
+            forget_calls_before_change(state["l_call"], form_call_key(action, arguments))
         self._observe(thought, action, arguments, result, on_step)
         if state["n_error"] >= MAX_ERRORS_IN_ROW:
             return self._out("", f"{MAX_ERRORS_IN_ROW} actions failed one after another.", None)
@@ -218,13 +232,14 @@ class Agent:
             action, arguments = step["action"], step["arguments"]
             if on_step is not None:
                 on_step(form_step_start_text(len(l_step) + 1, step["thought"], action))
-            key = (action, json.dumps(arguments, sort_keys=True, default=str))
+            key = form_call_key(action, arguments)
             if action not in self.l_action:  # a model without the JSON schema of the step
                 result = (f"Error: the action '{action}' cannot be used here; choose one of: "
                           f"{', '.join(self.l_action)}, or give the final answer.")
             elif l_call.count(key) >= MAX_SAME_CALLS:
                 result = ("Error: this action with these arguments was already done "
-                          f"{MAX_SAME_CALLS} times; choose another action or give the final answer.")
+                          f"{MAX_SAME_CALLS} times and nothing changed the object since; choose another "
+                          "action or give the final answer.")
             else:
                 l_call.append(key)
                 if on_action is not None:
@@ -235,8 +250,10 @@ class Agent:
                     l_step.append((step["thought"], action, arguments, result.start()))
                     state["waiting"] = True
                     return self._out("", "", result)
-                state["flag_object_changed"] = state["flag_object_changed"] or (
-                    flag_changed and not result.startswith("Error"))
+                flag_changed = flag_changed and not result.startswith("Error")
+                state["flag_object_changed"] = state["flag_object_changed"] or flag_changed
+                if flag_changed:
+                    forget_calls_before_change(l_call, key)
             self._observe(step["thought"], action, arguments, result, on_step)
             if state["n_error"] >= MAX_ERRORS_IN_ROW:
                 return self._out("", f"{MAX_ERRORS_IN_ROW} actions failed one after another.", None)

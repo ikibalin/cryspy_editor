@@ -132,6 +132,42 @@ def test_the_same_call_is_refused_after_the_limit():
     assert model.l_schema[0]["properties"]["action"]["enum"] == ["calc", "final"]
 
 
+def run_tool_of_refinement(name, cryspy_object, arguments):
+    """refine and the actions of a recipe that change the object; list
+    changes nothing."""
+    return f"{name} done", name != "list"
+
+
+def test_the_same_call_after_a_change_of_the_object_is_done():
+    """A recipe refines (refine {}) after every change of the marked
+    parameters: positions, then ADP, undone, a value set, ADP again. The
+    third refine was refused as a repeated call and the model told the user
+    that CrysPy cannot refine twice."""
+    l_action = ["refine", "refine_parameters", "undo_refinement", "set_parameter", "list"]
+    model = CountingModel([
+        step("refine_parameters", {"pattern": "positions"}), step("refine"),
+        step("refine_parameters", {"pattern": "adp"}), step("refine"),
+        step("undo_refinement"), step("set_parameter", {"path": "b", "value": 0}),
+        step("refine_parameters", {"pattern": "adp"}), step("refine"),
+        step("list"), step("list"), final("ok")])
+    out = Agent(model, run_tool_of_refinement, l_action, take_json_object, max_steps=20).run("system", [], "go")
+    l_result = [result for _, _, _, result in out["steps"]]
+    assert not any(result.startswith("Error") for result in l_result), l_result
+    assert l_result.count("refine done") == 3
+
+
+def test_the_same_call_without_a_change_between_is_refused():
+    """refine changes the object itself, but three refine in a row (or a
+    reading action again and again) is a loop of the model."""
+    model = CountingModel([step("refine")] * 3 + [step("list")] * 3 + [final("ok")])
+    out = Agent(model, run_tool_of_refinement, ["refine", "list"], take_json_object).run("system", [], "go")
+    l_result = [result for _, _, _, result in out["steps"]]
+    assert l_result[:2] == ["refine done"] * 2
+    assert l_result[2].startswith("Error: this action with these arguments was already done")
+    assert l_result[3:5] == ["list done"] * 2
+    assert l_result[5].startswith("Error: this action with these arguments was already done")
+
+
 def test_number_of_actions_is_limited():
     model = CountingModel([step("calc", {"i": ind}) for ind in range(30)])
     out = Agent(model, fake_run_tool, ["calc"], take_json_object).run("system", [], "go")
