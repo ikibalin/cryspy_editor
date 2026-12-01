@@ -21,7 +21,7 @@ from cryspy_editor.widgets.assistant import (
     take_recommended_index,
     take_settings,
 )
-from cryspy_editor.widgets.assistant_commands import COMMAND_PREFIX, form_completions
+from cryspy_editor.widgets.assistant_commands import COMMAND_PREFIX, RUN_PLAN, SAVE_PLAN, form_completions
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -49,6 +49,14 @@ from cryspy_editor.widgets.recipe_editor import init_user_recipe_folder
 WINDOW_TITLE = "AI Assistant / CrysPy Editor"
 PLACEHOLDER = "Ask the question or request an action"
 PLACEHOLDER_ANSWER = "Answer the question ('cancel' to stop)"
+# (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
+L_APPROVE_CLASSES = (
+    ("read", "reading", "Actions that only show information (list, show, describe, help)"),
+    ("change", "changes", "Actions that change the object (set a value, add or remove an item); "
+                          "Undo returns the object"),
+    ("run", "refinements and procedures", "Refinement, profile matching, scan of a parameter, "
+                                          "procedures and methods of the object"),
+)
 EXAMPLES = (
     "Examples of requests:\n"
     "- which parameters are refined?\n"
@@ -223,6 +231,16 @@ class ModelSettingsDialog(QtWidgets.QDialog):
         self.sb_max_steps.setToolTip("The most actions the assistant does for one request step by step "
                                      "(recipes); Stop ends the work earlier.")
         form.addRow("Maximal number of steps of the agent", self.sb_max_steps)
+        # the actions of the model done without asking the user (Assistant.is_allowed)
+        layout_approve = QtWidgets.QHBoxLayout()
+        self.d_check_approve = {}
+        for action_class, label, tooltip in L_APPROVE_CLASSES:
+            check = QtWidgets.QCheckBox(label, self)
+            check.setToolTip(tooltip)
+            check.setChecked(action_class in settings["auto_approve"])
+            layout_approve.addWidget(check)
+            self.d_check_approve[action_class] = check
+        form.addRow("Run without asking", layout_approve)
         layout.addLayout(form)
         self.form = form
         self.l_gguf_fields = [layout_path, self.sb_threads, self.sb_gpu_layers]
@@ -365,6 +383,8 @@ class ModelSettingsDialog(QtWidgets.QDialog):
         self.sb_max_tokens.setValue(DEFAULT_SETTINGS["max_tokens"])
         self.dsb_temperature.setValue(DEFAULT_SETTINGS["temperature"])
         self.sb_max_steps.setValue(DEFAULT_SETTINGS["max_steps"])
+        for action_class, check in self.d_check_approve.items():
+            check.setChecked(action_class in DEFAULT_SETTINGS["auto_approve"])
 
     def accept_if_valid(self):
         if self.source() == SOURCE_GGUF:
@@ -396,6 +416,8 @@ class ModelSettingsDialog(QtWidgets.QDialog):
             "max_steps": self.sb_max_steps.value(),
             "thinking": bool(self.check_thinking.isChecked()),
             "max_thinking_tokens": self.sb_max_thinking.value(),
+            "auto_approve": [action_class for action_class, check in self.d_check_approve.items()
+                             if check.isChecked()],
         }
 
 
@@ -631,12 +653,20 @@ class AssistantWindow(QtWidgets.QWidget):
         self.update_completions()
         layout_input = QtWidgets.QHBoxLayout()
         layout_input.addWidget(self.input_line, 1)
+        layout_buttons = QtWidgets.QVBoxLayout()
+        # Plan mode: the model writes the steps first, the user runs them (Assistant.ask_plan)
+        self.button_plan = QtWidgets.QPushButton("Plan")
+        self.button_plan.setCheckable(True)
+        self.button_plan.setToolTip("Plan first: the assistant writes the steps as a recipe and changes "
+                                    "nothing; you run the plan, change it in words or save it")
+        layout_buttons.addWidget(self.button_plan, 0, QtCore.Qt.AlignBottom)
         # the step-by-step work of the assistant stops after the running action
         self.button_stop = QtWidgets.QPushButton("Stop")
         self.button_stop.setToolTip("Stop the step-by-step work after the running action")
         self.button_stop.clicked.connect(self.on_stop)
         self.button_stop.setEnabled(False)
-        layout_input.addWidget(self.button_stop, 0, QtCore.Qt.AlignBottom)
+        layout_buttons.addWidget(self.button_stop, 0, QtCore.Qt.AlignBottom)
+        layout_input.addLayout(layout_buttons)
         layout.addLayout(layout_input)
 
     def update_completions(self):
@@ -909,6 +939,7 @@ class AssistantWindow(QtWidgets.QWidget):
         if question == "" or self.is_busy():
             return
         assistant = self.take_assistant()
+        assistant.flag_plan_mode = self.button_plan.isChecked()
         self.append_history("You", question)
         self.thoughts_view.clear()  # the thinking of this request only
         self.input_line.clear()
@@ -946,6 +977,8 @@ class AssistantWindow(QtWidgets.QWidget):
         dialog = getattr(self.take_assistant(), "dialog", None)
         if flag_question and dialog is not None and hasattr(dialog, "current_options"):
             l_link = [("answer", label, answer) for label, answer in dialog.current_options()]
+        if result.get("plan", False):
+            l_link = [("request", "Run the plan", f"@{RUN_PLAN}"), ("request", "Save as recipe", f"@{SAVE_PLAN}")]
         if result.get("flag_object_changed", False):
             if self.undo is not None:
                 l_link.append(("undo", "Undo this change", ""))
@@ -978,6 +1011,7 @@ class AssistantController(QObject):
             peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
+        self.window.button_plan.setChecked(bool(d_setup.get("assistant_plan_mode", False)))
         self.recipe_dialog = None
         self.documents_dialog = None
         init_user_recipe_folder()
@@ -1113,3 +1147,4 @@ class AssistantController(QObject):
         the folder of documents given in the chat)."""
         self.sync_document_folder()
         self.d_setup["assistant_window_visible"] = self.window.isVisible()
+        self.d_setup["assistant_plan_mode"] = self.window.button_plan.isChecked()

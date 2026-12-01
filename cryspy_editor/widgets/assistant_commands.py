@@ -44,6 +44,10 @@ RE_CAPABILITY = re.compile(
 RE_GREETING = re.compile(rf"^\s*{S_GREETING}(\s+(there|all|everyone|всем))?\s*[,.!)]*\s*$", re.IGNORECASE)
 N_MAX_DESCRIPTION = 90
 RECIPE_LABEL = "recipe: "
+# commands of the plan written in Plan mode (Assistant.ask_plan)
+RUN_PLAN, SAVE_PLAN = "run_plan", "save_plan"
+PLAN_COMMANDS = ((RUN_PLAN, "run the last plan of Plan mode step by step"),
+                 (SAVE_PLAN, "save the last plan of Plan mode as a recipe"))
 
 
 def take_recipes() -> list:
@@ -111,6 +115,7 @@ def form_completions() -> List[Tuple[str, str]]:
     l_recipe = [name for name, _ in l_out]
     l_out.extend((f"{COMMAND_PREFIX}{name}", shorten(getattr(tool, "description", "")))
                  for name, tool in D_TOOLS.items() if f"{COMMAND_PREFIX}{name}" not in l_recipe)
+    l_out.extend((f"{COMMAND_PREFIX}{name}", description) for name, description in PLAN_COMMANDS)
     return l_out
 
 

@@ -5,16 +5,17 @@ Editor keeps no tools of its own. This module is the counterpart of
 assistant_tools.py of PyColl5, where the actions work on the list of scans.
 """
 import inspect
+import json
 import logging
 import re
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 import cryspy
 from cryspy import call_assistant_tool
 from cryspy.procedure_assistant.recipes import recipes_as_text
 from cryspy.procedure_assistant.tools import L_ASSISTANT_TOOLS, AssistantTool
 
-from cryspy_editor.widgets.assistant_dialog import Dialog, Question
+from cryspy_editor.widgets.assistant_dialog import Dialog, Question, is_no, is_yes, take_first_word
 from cryspy_editor.widgets.assistant_language import add_english_request
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,80 @@ def run_tool(name: str, cryspy_object, arguments: dict, flag_user: bool = False)
     if result.get("flag_error", False) and not text.startswith("Error"):
         text = f"Error: {text}"
     return text, bool(result["flag_object_changed"])
+
+
+# Classes of the actions for the approval of the user (setting "auto_approve"):
+# "read" changes nothing, "change" changes the object (Undo returns it), "run"
+# refines or runs a procedure: long, and it may change many values at once.
+ACTION_CLASSES = ("read", "change", "run")
+RUN_ACTIONS = frozenset({"refine", "refine_one_by_one", "profile_matching", "scan_parameter",
+                         "run_procedure", "call_method"})
+ALWAYS_WORDS = frozenset(("always", "всегда", "toujours", "immer"))
+APPROVE_YES, APPROVE_ALWAYS, APPROVE_NO = "yes", "always", "no"
+
+
+def take_action_class(name: str) -> str:
+    """"read", "change" or "run" (ACTION_CLASSES) of the action."""
+    if name in RUN_ACTIONS:
+        return "run"
+    tool = D_TOOLS.get(name)
+    if tool is not None and not tool.flag_object_changed:
+        return "read"
+    return "change"
+
+
+def read_approval(text: str) -> str:
+    """APPROVE_YES, APPROVE_ALWAYS or APPROVE_NO of the answer; ValueError
+    when it is none of them."""
+    if take_first_word(text) in ALWAYS_WORDS:
+        return APPROVE_ALWAYS
+    if is_yes(text):
+        return APPROVE_YES
+    if is_no(text):
+        return APPROVE_NO
+    raise ValueError("answer yes, always or no")
+
+
+class ApprovalDialog(Dialog):
+    """One question: may the action be done? (assistant_dialog.py is the
+    same in PyColl5, so the texts of the approval are here.)"""
+
+    def start(self) -> str:
+        return self.prompt()
+
+    def prompt(self) -> str:
+        question = self.current()
+        return "" if question is None else f"{question.text} ({question.hint})"
+
+    def answer(self, text: str) -> tuple:
+        flag_taken, message = super().answer(text)
+        if flag_taken:
+            message = (f"Not allowed: {self.name}." if self.values["approval"] == APPROVE_NO
+                       else f"Allowed: {self.name}.")
+        return flag_taken, message
+
+
+def form_approval_dialog(name: str, cryspy_object, arguments: dict,
+                         on_always: Optional[Callable[[str], None]] = None) -> Dialog:
+    """The question whether the action proposed by the model is done (the
+    setting "auto_approve" does not allow it without asking). "always":
+    the actions of its class are done without asking for the rest of the
+    session (on_always(class)); "no": the model gets an error and chooses
+    another way."""
+    action_class = take_action_class(name)
+    s_argument = f" {json.dumps(arguments, ensure_ascii=False, default=str)}" if arguments else ""
+
+    def finish(values: dict):
+        approval = values["approval"]
+        if approval == APPROVE_NO:
+            return f"Error: the user did not allow {name}; choose another way or give the final answer."
+        if approval == APPROVE_ALWAYS and on_always is not None:
+            on_always(action_class)
+        return run_tool(name, cryspy_object, arguments)[0]
+    question = Question("approval", f"Run {name}{s_argument}?", read_approval,
+                        hint=f"yes; always: all {action_class} actions of this chat; no",
+                        options=(APPROVE_YES, APPROVE_ALWAYS, APPROVE_NO))
+    return ApprovalDialog(name, [question], finish)
 
 
 def suggest_requests(cryspy_object) -> list:

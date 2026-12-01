@@ -24,6 +24,8 @@ from cryspy_editor.widgets.assistant_agent import (
 )
 from cryspy_editor.widgets.assistant_commands import (
     GREETING_TEXT,
+    RUN_PLAN,
+    SAVE_PLAN,
     form_capabilities_text,
     is_capability_question,
     is_greeting,
@@ -36,12 +38,14 @@ from cryspy_editor.widgets.assistant_language import translate_to_english
 from cryspy_editor.widgets.assistant_tools import (
     D_TOOLS,
     add_request_methods,
+    form_approval_dialog,
     form_object_recipes_text,
     form_recipes_text,
     form_tools_text,
     is_answer_tool,
     is_request_tool,
     run_tool,
+    take_action_class,
 )
 
 try:
@@ -79,6 +83,16 @@ STEP_BY_STEP = "work_step_by_step"
 ONE_BY_ONE = "refine_one_by_one"
 WRITE_RECIPE = "get_recipe_guide"  # a recipe for the CookBook written from the words of the user
 AGENT_ACTIONS = ("get_recipe", "use_recipe", STEP_BY_STEP, WRITE_RECIPE, ASK_ACTION)
+# Plan mode (button Plan of the window): the model writes the steps as a recipe
+# with the reading actions only; the user runs it (@run_plan), changes it in
+# words or saves it in the CookBook (@save_plan, assistant_commands)
+PLAN_RULE = """Plan mode: change nothing now. Write a plan for the request below as a recipe of
+the assistant (the format is at the end). Look at the object with the reading actions when
+the plan depends on it, check the text with check_recipe_text and correct it until it is
+correct; never ask whether to save it. The final answer is the text of the recipe only, from
+its line 'Recipe <name>: <title>': the user runs it or asks to change it."""
+RE_RECIPE_START = re.compile(r"^Recipe\s+[A-Za-z]", re.MULTILINE)
+NO_PLAN = "Error: there is no plan: switch on Plan and ask for it."
 NO_MODEL = ("No model is loaded (AI assistant -> Load model). Without it type @name to run a recipe "
             "or an action of CrysPy, or ask 'what can you do?'.")
 NOTHING_DONE = ("Nothing is done: no action of the assistant was run for this request. Ask in other words, "
@@ -122,6 +136,8 @@ DEFAULT_SETTINGS = {
     "max_steps": MAX_AGENT_STEPS,
     "thinking": False,  # a thinking model (qwen3, deepseek-r1) thinks before each answer
     "max_thinking_tokens": 2048,  # then the thinking is stopped and the model decides
+    # classes of the actions done without asking the user (assistant_tools.ACTION_CLASSES)
+    "auto_approve": ("read", "change"),
 }
 
 # (minimal RAM in GB, models, approximate size of the Q4_K_M file); the
@@ -392,6 +408,25 @@ def fit_messages(messages: list, max_tokens: int, n_ctx: int, count_tokens: Call
     return messages
 
 
+def take_plan_actions(text: str) -> set:
+    """Names of the actions of the plan (a recipe), also of the recipes it
+    uses (use_recipe), MAX_RECIPE_DEPTH deep."""
+    from cryspy.procedure_assistant.recipes import MAX_RECIPE_DEPTH, parse_recipe, take_recipe
+    set_action, l_recipe = set(), [parse_recipe(text)]
+    for _ in range(MAX_RECIPE_DEPTH + 1):
+        l_used = []
+        for recipe in l_recipe:
+            for step in recipe.steps:
+                for name, arguments in step.actions:
+                    set_action.add(name)
+                    if name == "use_recipe":
+                        l_used.append(take_recipe(str(arguments.get("name", ""))))
+        l_recipe = [recipe for recipe in l_used if recipe is not None]
+        if not l_recipe:
+            break
+    return set_action
+
+
 def take_step(step: dict) -> Optional[tuple]:
     """(action, arguments) of a step of the reply of the model; None for no
     action. Without "arguments", the other keys of the step are the
@@ -562,6 +597,10 @@ class Assistant:
         self.flag_dialog_changed = False  # the action of the dialog changes the CrysPy object
         self.flag_stop = False  # set from the window (request_stop): the agent loop stops
         self.agent: Optional[Agent] = None  # the agent loop that waits for the answers of the dialog
+        self.set_allowed_session = set()  # classes of actions the user allowed 'always' in this chat
+        self.set_allowed_plan = set()  # actions of the plan the user runs: done without asking
+        self.flag_plan_mode = False  # set by the window (button Plan): the model writes a plan first
+        self.plan: Optional[dict] = None  # {"request", "name", "text", "flag_run"} of the last correct plan
 
     @property
     def model_name(self) -> str:
@@ -575,6 +614,26 @@ class Assistant:
         self.history = []
         self.dialog = None
         self.agent = None
+        self.set_allowed_session = set()
+        self.set_allowed_plan = set()
+        self.plan = None
+
+    def is_allowed(self, name: str) -> bool:
+        """True when the action chosen by the model is done without asking
+        the user: its class is in the setting "auto_approve" or was allowed
+        'always' in this chat, or it is an action of the plan being run."""
+        if name in self.set_allowed_plan:
+            return True
+        action_class = take_action_class(name)
+        l_auto = getattr(self.model, "settings", {}).get("auto_approve", DEFAULT_SETTINGS["auto_approve"])
+        return action_class in l_auto or action_class in self.set_allowed_session
+
+    def run_tool_checked(self, name: str, cryspy_object, arguments: dict) -> tuple:
+        """run_tool for an action chosen by the model: the question whether
+        to do it (a Dialog) when it is not allowed without asking."""
+        if self.is_allowed(name):
+            return run_tool(name, cryspy_object, arguments)
+        return form_approval_dialog(name, cryspy_object, arguments, self.set_allowed_session.add), False
 
     def request_stop(self):
         """Stop the step-by-step work after the running action (called
@@ -655,6 +714,7 @@ class Assistant:
         self.flag_stop = False  # a Stop of an earlier request does not stop this one
         if self.dialog is not None:
             return self.answer_dialog(question, on_action, on_step)
+        self.set_allowed_plan = set()  # the plan is allowed while it runs (with its questions)
         if is_capability_question(question):
             text = form_capabilities_text()
             self._remember(question, text)
@@ -665,6 +725,8 @@ class Assistant:
         if self.model is None:
             text = f"{GREETING_TEXT}\n{NO_MODEL}" if is_greeting(question) else NO_MODEL
             return {"text": text, "actions": [], "flag_object_changed": False, "question": False}
+        if self.flag_plan_mode:
+            return self.ask_plan(question, cryspy_object, on_action, on_step)
         # the methods, procedures and the help are found by English words: a request
         # in another language is rewritten in English, the history keeps the user's words
         request_en = translate_to_english(self.model, question)
@@ -693,7 +755,7 @@ class Assistant:
                     arguments = dict(arguments, request=question)
                 if on_action is not None:
                     on_action(action)
-                result, flag_changed = run_tool(action, cryspy_object, arguments)
+                result, flag_changed = self.run_tool_checked(action, cryspy_object, arguments)
                 if isinstance(result, Dialog):  # the next requests are the answers to its questions
                     tool = D_TOOLS.get(action)
                     self.dialog = result
@@ -766,6 +828,13 @@ class Assistant:
                     on_action: Optional[Callable] = None, on_step: Optional[Callable] = None) -> dict:
         """'@name text' (assistant_commands): a recipe or an action without
         the model choosing it; a recipe runs literally without a model."""
+        if name == RUN_PLAN:
+            return self.run_plan(cryspy_object, on_action, on_step)
+        if name == SAVE_PLAN:
+            if self.plan is None:
+                return {"text": NO_PLAN, "actions": [], "flag_object_changed": False, "question": False}
+            return self.run_user_action("save_recipe", {"text": self.plan["text"]}, question, cryspy_object,
+                                        on_action)
         if name in take_recipe_names():
             if self.model is not None:
                 request = text or f"Follow the recipe {name} for the opened file."
@@ -781,6 +850,12 @@ class Assistant:
         except ValueError as error:
             return {"text": f"Error: {error}.", "actions": [], "flag_object_changed": False,
                     "question": False}
+        return self.run_user_action(name, arguments, question, cryspy_object, on_action)
+
+    def run_user_action(self, name: str, arguments: dict, question: str, cryspy_object,
+                        on_action: Optional[Callable] = None) -> dict:
+        """The action typed by the user ('@name'): done without asking
+        whether to do it; its missing arguments are asked."""
         if on_action is not None:
             on_action(name)
         result, flag_changed = run_tool(name, cryspy_object, arguments, flag_user=True)
@@ -838,13 +913,71 @@ class Assistant:
             l_action = [action for action in l_action if action != "get_recipe"]
         elif l_first[0][0] == WRITE_RECIPE:  # writing a recipe changes nothing in the file
             l_action = [action for action in l_action if not D_TOOLS[action].flag_object_changed]
-        agent = Agent(self.model, run_tool, l_action, take_json_object, max_steps=max_steps)
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps)
         out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
                         add_request_methods(question, cryspy_object, request_en),
                         cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
                         l_first=l_first, on_step=on_step, l_done=l_done)
         out["flag_object_changed"] = out["flag_object_changed"] or flag_changed
         return self.form_agent_reply(agent, question, out, on_step)
+
+    def ask_plan(self, question: str, cryspy_object, on_action: Optional[Callable] = None,
+                 on_step: Optional[Callable] = None) -> dict:
+        """Plan mode: the agent loop with the reading actions writes the
+        steps for the request as a recipe and checks it; nothing is changed.
+        A request after a plan that was not run changes it. The reply has "plan": True when
+        the plan is correct: the user runs it (@run_plan) or saves it
+        (@save_plan).
+
+        The rule and the request come first and the format of a recipe
+        last: a message too long for the context is cut from its end
+        (fit_messages), and the rule and the request must stay."""
+        from cryspy.procedure_assistant.recipes import S_RECIPE_FORMAT
+        self.flag_stop = False
+        request_en = translate_to_english(self.model, question)
+        l_action = [name for name in D_TOOLS if take_action_class(name) == "read" and name != "save_recipe"]
+        max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps)
+        plan = self.plan if self.plan is not None and not self.plan["flag_run"] else None
+        agent.plan_request = plan["request"] if plan is not None else question  # see form_agent_reply
+        s_plan = f"\n\nThe current plan (change it as asked):\n{plan['text']}" if plan is not None else ""
+        s_request = add_request_methods(question, cryspy_object, request_en)
+        out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
+                        f"{PLAN_RULE}\n\nThe request: {s_request}{s_plan}\n\n{S_RECIPE_FORMAT}",
+                        cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
+                        on_step=on_step)
+        return self.form_agent_reply(agent, question, out, on_step)
+
+    def take_plan(self, request: str, answer: str) -> tuple:
+        """(text for the user, flag_plan) of the final answer of the agent
+        of the plan: the recipe in it is checked (check_recipe_text) and kept
+        as self.plan when it is correct."""
+        from cryspy.procedure_assistant.recipes import check_recipe_text, parse_recipe
+        match = RE_RECIPE_START.search(answer)
+        if match is None:
+            return f"Error: the answer has no plan in the format of a recipe.\n{answer}".rstrip(), False
+        text = answer[match.start():].replace("```", "").strip()
+        s_check = check_recipe_text(text)
+        if s_check.startswith("Error"):
+            return f"{text}\n\n{s_check} Ask to correct the plan.", False
+        self.plan = {"request": request, "name": parse_recipe(text).name, "text": text, "flag_run": False}
+        return (f"The plan:\n{text}\n\n{s_check}\nRun it, write what to change in it, "
+                "or save it as a recipe."), True
+
+    def run_plan(self, cryspy_object, on_action: Optional[Callable] = None,
+                 on_step: Optional[Callable] = None) -> dict:
+        """@run_plan: the agent loop follows the plan as a recipe; the
+        actions named in it are done without asking the user."""
+        if self.plan is None:
+            return {"text": NO_PLAN, "actions": [], "flag_object_changed": False, "question": False}
+        if self.model is None:
+            return {"text": NO_MODEL, "actions": [], "flag_object_changed": False, "question": False}
+        plan = self.plan
+        plan["flag_run"] = True  # the next request in Plan mode is a new plan, not a change of this one
+        self.set_allowed_plan = take_plan_actions(plan["text"])
+        return self.ask_step_by_step(f"Follow the plan for: {plan['request']}", cryspy_object, [],
+                                     on_action, on_step,
+                                     l_done=[("get_recipe", {"name": plan["name"]}, plan["text"])])
 
     def resume_agent(self, answer: str, message: str, result: str, on_action: Optional[Callable] = None,
                      on_step: Optional[Callable] = None) -> dict:
@@ -868,10 +1001,13 @@ class Assistant:
         asks the user waits in self.agent for the answers."""
         l_action = [(action, arguments, result) for _, action, arguments, result in out["steps"]]
         answer = out["answer"]
+        flag_plan = False
         if out["dialog"] is not None:
             self.dialog, self.agent = out["dialog"], agent
             self.flag_dialog_changed = bool(getattr(D_TOOLS.get(self.dialog.name), "flag_object_changed", True))
             answer = ""
+        elif getattr(agent, "plan_request", None) is not None and answer:
+            answer, flag_plan = self.take_plan(agent.plan_request, answer)
         elif not any(not str(result).startswith("Error") for _, _, result in l_action) and claims_done(answer):
             answer = NOTHING_DONE
         ls_out = []
@@ -888,4 +1024,4 @@ class Assistant:
         elif on_step is not None:  # the steps are shown already
             text = "\n\n".join(ls_out) or ("Done." if out["steps"] else text_all)
         return {"text": text, "actions": l_action, "flag_object_changed": out["flag_object_changed"],
-                "question": self.is_asking()}
+                "question": self.is_asking(), "plan": flag_plan}
