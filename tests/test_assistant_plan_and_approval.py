@@ -215,3 +215,36 @@ def test_request_after_a_run_plan_is_a_new_plan():
     assert result["plan"] is True
     assert not any("The current plan" in message["content"] for message in assistant.model.llm.l_messages[-1])
     assert assistant.plan["request"] == "calculate the model"
+
+
+PLAN_USING_RECIPE = """Recipe refine_atoms: Positions and ADP of TbTe3
+Requests: refine positions and ADP
+For: single_crystal
+
+1. start: Calculate the start model.
+   Actions: calculate
+2. atoms: The recipe of the CookBook.
+   Actions: use_recipe {"name": "refine_atoms"}
+
+Final answer: chi_sq/n at the start and at the end.
+"""
+
+
+def test_plan_named_as_a_recipe_is_renamed():
+    """A plan named refine_atoms would replace the recipe of CrysPy when
+    saved and would use itself in its step use_recipe refine_atoms."""
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant = make_assistant([final(PLAN_USING_RECIPE)], settings=DEFAULTS)
+    assistant.flag_plan_mode = True
+    result = assistant.ask("refine positions and ADP", obj)
+    assert result["plan"] is True, result["text"]
+    assert assistant.plan["name"] == "plan_refine_atoms"
+    assert assistant.plan["text"].startswith("Recipe plan_refine_atoms: Positions and ADP of TbTe3")
+    assert 'use_recipe {"name": "refine_atoms"}' in assistant.plan["text"]
+    assert "replaces it" not in result["text"]
+    assert "never copy its steps" in assistant.model.llm.l_messages[0][-1]["content"]
+
+
+def test_actions_of_the_recipes_used_by_the_plan_are_allowed():
+    l_action = take_plan_actions(PLAN_USING_RECIPE.replace("Recipe refine_atoms", "Recipe plan_x"))
+    assert {"calculate", "use_recipe", "refine_parameters", "refine"} <= l_action

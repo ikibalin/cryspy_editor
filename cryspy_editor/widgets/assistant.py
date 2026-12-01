@@ -88,10 +88,13 @@ AGENT_ACTIONS = ("get_recipe", "use_recipe", STEP_BY_STEP, WRITE_RECIPE, ASK_ACT
 # with the reading actions only; the user runs it (@run_plan), changes it in
 # words or saves it in the CookBook (@save_plan, assistant_commands)
 PLAN_RULE = """Plan mode: change nothing now. Write a plan for the request below as a recipe of
-the assistant (the format is at the end). Look at the object with the reading actions when
-the plan depends on it, check the text with check_recipe_text and correct it until it is
-correct; never ask whether to save it. The final answer is the text of the recipe only, from
-its line 'Recipe <name>: <title>': the user runs it or asks to change it."""
+the assistant (the format is at the end). A recipe of the CookBook that does the request or a
+part of it is one step of the plan, use_recipe {"name": "<recipe>"}: never copy its steps.
+Look at the object with the reading actions when the plan depends on it, check the text with
+check_recipe_text and correct it until it is correct; never ask whether to save it. The final
+answer is the text of the recipe only, from its line 'Recipe <name>: <title>': the user runs
+it or asks to change it."""
+PLAN_PREFIX = "plan_"  # the name of a plan that is the name of a recipe gets it
 RE_RECIPE_START = re.compile(r"^Recipe\s+[A-Za-z]", re.MULTILINE)
 NO_PLAN = "Error: there is no plan: switch on Plan and ask for it."
 NO_MODEL = ("No model is loaded (AI assistant -> Load model). Without it type @name to run a recipe "
@@ -407,6 +410,26 @@ def fit_messages(messages: list, max_tokens: int, n_ctx: int, count_tokens: Call
         if len(content) < 16:
             break
     return messages
+
+
+def rename_plan_as_new(text: str) -> str:
+    """The plan (a recipe) under a name no recipe has: a plan named as a
+    recipe of the CookBook would replace it when saved, and would use
+    itself when one of its steps is use_recipe of that recipe."""
+    from cryspy.procedure_assistant.recipes import parse_recipe
+    try:
+        name = parse_recipe(text).name
+    except ValueError:  # check_recipe_text tells what is wrong
+        return text
+    l_name = take_recipe_names()
+    if name not in l_name:
+        return text
+    name_new, number = f"{PLAN_PREFIX}{name}", 1
+    while name_new in l_name:
+        number += 1
+        name_new = f"{PLAN_PREFIX}{name}_{number}"
+    return re.sub(rf"^(Recipe\s+){re.escape(name)}(\s*:)", rf"\g<1>{name_new}\g<2>", text, count=1,
+                  flags=re.MULTILINE)
 
 
 def take_plan_actions(text: str) -> set:
@@ -988,7 +1011,7 @@ class Assistant:
         match = RE_RECIPE_START.search(answer)
         if match is None:
             return f"Error: the answer has no plan in the format of a recipe.\n{answer}".rstrip(), False
-        text = answer[match.start():].replace("```", "").strip()
+        text = rename_plan_as_new(answer[match.start():].replace("```", "").strip())
         s_check = check_recipe_text(text)
         if s_check.startswith("Error"):
             return f"{text}\n\n{s_check} Ask to correct the plan.", False
