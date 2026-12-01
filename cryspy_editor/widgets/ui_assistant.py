@@ -653,18 +653,20 @@ class AssistantWindow(QtWidgets.QWidget):
         self.update_completions()
         layout_input = QtWidgets.QHBoxLayout()
         layout_input.addWidget(self.input_line, 1)
-        # the step-by-step work of the assistant stops after the running action
-        self.button_stop = QtWidgets.QPushButton("Stop")
-        self.button_stop.setToolTip("Stop the step-by-step work after the running action")
-        self.button_stop.clicked.connect(self.on_stop)
-        self.button_stop.setEnabled(False)
-        layout_input.addWidget(self.button_stop, 0, QtCore.Qt.AlignBottom)
+        layout_buttons = QtWidgets.QVBoxLayout()
         # Plan mode: the model writes the steps first, the user runs them (Assistant.ask_plan)
         self.button_plan = QtWidgets.QPushButton("Plan")
         self.button_plan.setCheckable(True)
         self.button_plan.setToolTip("Plan first: the assistant writes the steps as a recipe and changes "
                                     "nothing; you run the plan, change it in words or save it")
-        layout_input.addWidget(self.button_plan, 0, QtCore.Qt.AlignBottom)
+        layout_buttons.addWidget(self.button_plan, 0, QtCore.Qt.AlignBottom)
+        # the step-by-step work of the assistant stops after the running action
+        self.button_stop = QtWidgets.QPushButton("Stop")
+        self.button_stop.setToolTip("Stop the step-by-step work after the running action")
+        self.button_stop.clicked.connect(self.on_stop)
+        self.button_stop.setEnabled(False)
+        layout_buttons.addWidget(self.button_stop, 0, QtCore.Qt.AlignBottom)
+        layout_input.addLayout(layout_buttons)
         layout.addLayout(layout_input)
 
     def update_completions(self):
