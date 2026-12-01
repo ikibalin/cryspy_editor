@@ -21,7 +21,13 @@ from cryspy_editor.widgets.assistant import (
     take_recommended_index,
     take_settings,
 )
-from cryspy_editor.widgets.assistant_commands import COMMAND_PREFIX, RUN_PLAN, SAVE_PLAN, form_completions
+from cryspy_editor.widgets.assistant_commands import (
+    COMMAND_PREFIX,
+    RUN_PLAN,
+    SAVE_PLAN,
+    form_completions,
+    shorten,
+)
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -49,6 +55,7 @@ from cryspy_editor.widgets.recipe_editor import init_user_recipe_folder
 WINDOW_TITLE = "AI Assistant / CrysPy Editor"
 PLACEHOLDER = "Ask the question or request an action"
 PLACEHOLDER_ANSWER = "Answer the question ('cancel' to stop)"
+N_MAX_BUTTON = 60  # characters of the label of a button of a possible answer
 # (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
 L_APPROVE_CLASSES = (
     ("read", "reading", "Actions that only show information (list, show, describe, help)"),
@@ -977,6 +984,9 @@ class AssistantWindow(QtWidgets.QWidget):
         dialog = getattr(self.take_assistant(), "dialog", None)
         if flag_question and dialog is not None and hasattr(dialog, "current_options"):
             l_link = [("answer", label, answer) for label, answer in dialog.current_options()]
+        # possible answers of a question written in the answer of the model: a click
+        # sends one as the next request, another answer is typed
+        l_link.extend(("request", shorten(option, N_MAX_BUTTON), option) for option in result.get("options", []))
         if result.get("plan", False):
             l_link = [("request", "Run the plan", f"@{RUN_PLAN}"), ("request", "Save as recipe", f"@{SAVE_PLAN}")]
         if result.get("flag_object_changed", False):
