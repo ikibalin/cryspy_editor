@@ -13,7 +13,7 @@ from cryspy_editor.widgets.assistant import (
     take_decision,
     take_json_object,
 )
-from cryspy_editor.widgets.assistant_tools import is_answer_tool
+from cryspy_editor.widgets.assistant_tools import ACTION_CLASSES, is_answer_tool
 
 
 class FakeLlama:
@@ -46,6 +46,10 @@ class FakeLlama:
 
 
 def make_model(replies, settings=None):
+    """settings None: every action is done without asking (the tests of the
+    approval give the settings, e.g. {} for the defaults)."""
+    if settings is None:
+        settings = {"auto_approve": ACTION_CLASSES}
     model = LocalModel.__new__(LocalModel)
     model.model_path = "fake.gguf"
     model.settings = assistant_module.take_settings(settings)
@@ -445,7 +449,7 @@ def test_prompt_sends_one_by_one_requests_to_the_tool_of_cryspy():
     if module.ONE_BY_ONE in module.D_TOOLS:
         assert f'"action": "{module.ONE_BY_ONE}"' in prompt
         assert "'*' for all parameters" in prompt
-        from cryspy_editor.widgets.assistant_tools import is_answer_tool
+        from cryspy_editor.widgets.assistant_tools import ACTION_CLASSES, is_answer_tool
         assert is_answer_tool(module.ONE_BY_ONE)
     else:
         assert module.form_one_by_one_rule() == ""
