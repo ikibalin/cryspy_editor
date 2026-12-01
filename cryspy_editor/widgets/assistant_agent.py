@@ -43,7 +43,8 @@ undo_refinement returns to the state before a refinement that made it worse. Rep
 never claim a step that was not done."""
 ASK_RULE = """When the request is not clear or only the user knows something (which
 parameters, a condition, a choice), ask with the action "ask_user" (all the
-questions of the moment at once) and go on from the answers."""
+questions of the moment at once) and go on from the answers. For a choice give
+the possible answers in "options": the user clicks one or types another."""
 
 
 def form_step_schema(l_action: List[str]) -> dict:

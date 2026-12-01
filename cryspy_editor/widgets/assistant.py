@@ -43,6 +43,7 @@ from cryspy_editor.widgets.assistant_tools import (
     form_recipes_text,
     form_tools_text,
     is_answer_tool,
+    MAX_OPTIONS,
     is_request_tool,
     run_tool,
     take_action_class,
@@ -474,6 +475,37 @@ def announces_more(answer: str) -> bool:
     return bool(RE_MORE.search(answer or ""))
 
 
+# an item of a list in an answer: "1. ...", "2) ...", "a) ...", "- ...", "* ...", "• ..."
+RE_LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[a-eA-E][.)]|[-*\u2022])\s+(.+?)\s*$")
+N_MAX_OPTION = 100  # characters of an item taken as a possible answer (longer: a result, not a choice)
+
+
+def take_answer_options(answer: str) -> List[str]:
+    """Possible answers of a question at the end of an answer of the model
+    written as text ("Which next?\n1. scale\n2. positions"), shown as
+    buttons; the user may type another answer. The last list of the answer
+    is taken when the line before it is a question, or when one of at most
+    two lines after it is (a longer text after a list is not about it);
+    [] for anything else."""
+    l_line = [line for line in (answer or "").strip().split("\n") if line.strip() != ""]
+    l_index = [index for index, line in enumerate(l_line) if RE_LIST_ITEM.match(line)]
+    if len(l_index) == 0:
+        return []
+    i_end = l_index[-1]
+    i_start = i_end
+    while i_start - 1 in l_index:
+        i_start -= 1
+    l_tail = l_line[i_end + 1:]
+    s_intro = l_line[i_start - 1] if i_start > 0 else ""
+    flag_question = s_intro.rstrip().endswith("?") or (len(l_tail) <= 2 and any("?" in line for line in l_tail))
+    l_option = [RE_LIST_ITEM.match(line).group(1).replace("**", "").replace("`", "").strip().rstrip(".;,")
+                for line in l_line[i_start:i_end + 1]]
+    if not flag_question or not 2 <= len(l_option) <= MAX_OPTIONS or \
+            any(option == "" or len(option) > N_MAX_OPTION for option in l_option):
+        return []
+    return l_option
+
+
 class LocalModel:
     """A local GGUF chat model loaded by llama-cpp-python."""
 
@@ -822,7 +854,7 @@ class Assistant:
             text = "No answer: try to ask in other words."
         self._remember(question, text)
         return {"text": text, "actions": l_action, "flag_object_changed": flag_object_changed,
-                "question": self.is_asking()}
+                "question": self.is_asking(), "options": [] if self.is_asking() else take_answer_options(answer)}
 
     def run_command(self, name: str, text: str, question: str, cryspy_object,
                     on_action: Optional[Callable] = None, on_step: Optional[Callable] = None) -> dict:
@@ -1023,5 +1055,6 @@ class Assistant:
             text = self.dialog.start() if on_step is not None else text_all
         elif on_step is not None:  # the steps are shown already
             text = "\n\n".join(ls_out) or ("Done." if out["steps"] else text_all)
+        l_option = [] if self.is_asking() or flag_plan else take_answer_options(answer)
         return {"text": text, "actions": l_action, "flag_object_changed": out["flag_object_changed"],
-                "question": self.is_asking(), "plan": flag_plan}
+                "question": self.is_asking(), "plan": flag_plan, "options": l_option}
