@@ -195,6 +195,35 @@ also finds fragments by meaning and in another language. **Save and update
 index** reads the files once; later only new and changed files are read.
 The index is kept in the `documents_index` folder next to the settings.
 
+**Modes: Act, Plan and R@R.** The list under **Stop** chooses how the
+assistant works:
+
+- **Act**: you ask for an action, the assistant does it and stops; it does not
+  go on to the next step by itself.
+- **Plan**: you give a task, the assistant writes the plan (a recipe) and
+  changes nothing; you run it (**Run the plan**), change it in words or save it.
+- **R@R** (Rock-and-Roll): choosing it starts the analysis of the opened file
+  at once; nothing has to be typed or approved. The assistant looks at the data
+  and the model (powder and single crystal, as far as the actions and recipes
+  of CrysPy go), chooses every next step from the results and asks no
+  questions. It works on a copy of the model: the model of the file is never
+  replaced (the History menu and Undo work as usual). It stops when the
+  analysis is done, when data or actions are missing, or when no further step
+  is justified, and says why. Its automatic request is shown in the chat
+  under "R@R:"; words you type in this mode start it again with your remark.
+  Choosing R@R again starts a new session.
+
+R@R keeps one growing report per file in the item `_report_md` of the rcif
+file (Markdown; select `report_md` in the tree and open its **View** tab).
+Every session adds a section "R@R <number>" with each action, its arguments
+and the result of CrysPy, the reason of the step, the conclusion of the model
+(results, interpretation, uncertainties, next steps) and why the work stopped;
+after a calculation the figures of CrysPy for the working copy are kept in the
+report as images inside the file. A report found in the file is read first and
+continued in its language; a new report is written in English. The report is
+updated in memory after every step and is saved with the file when you save
+it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
+
 **Commands.** Type `@` in the input line to see the names of the recipes and
 of the actions with a short description (Tab and Shift+Tab go through them,
 Enter takes one), and run one directly, without the

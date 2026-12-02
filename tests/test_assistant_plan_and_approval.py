@@ -187,21 +187,21 @@ def test_auto_approve_in_model_settings(qapp):
         dialog.close()
 
 
-def test_plan_button_is_kept_and_its_buttons_are_shown(qapp):
+def test_plan_mode_is_kept_and_its_buttons_are_shown(qapp):
     from PyQt5 import QtWidgets
 
-    from cryspy_editor.widgets.ui_assistant import AssistantController
+    from cryspy_editor.widgets.ui_assistant import MODE_ACT, MODE_PLAN, AssistantController
     main_window = QtWidgets.QMainWindow()
-    d_setup = {"assistant_plan_mode": True}
+    d_setup = {"assistant_mode": MODE_PLAN}
     controller = AssistantController(main_window, d_setup, lambda: True, lambda: None, lambda: None)
     window = controller.window
     try:
-        assert window.button_plan.isChecked()
+        assert window.mode() == MODE_PLAN
         window.on_reply({"text": "The plan: ...", "plan": True, "question": False})
         assert [label for _, label, _ in window.l_link] == ["Run the plan", "Save as recipe"]
-        window.button_plan.setChecked(False)
+        window.set_mode(MODE_ACT)
         controller.save_window_state()
-        assert d_setup["assistant_plan_mode"] is False
+        assert d_setup["assistant_mode"] == MODE_ACT
     finally:
         controller.shutdown()
         main_window.deleteLater()

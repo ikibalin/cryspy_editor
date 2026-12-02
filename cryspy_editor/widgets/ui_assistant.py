@@ -16,6 +16,7 @@ from cryspy_editor.widgets.assistant import (
     DEFAULT_SETTINGS,
     INSTALL_HINT,
     L_RECOMMENDED_MODELS,
+    RR_REQUEST,
     Assistant,
     get_total_memory_gb,
     take_recommended_index,
@@ -28,6 +29,7 @@ from cryspy_editor.widgets.assistant_commands import (
     form_completions,
     shorten,
 )
+from cryspy_editor.widgets.assistant_report import RR_LABEL, add_session_figures
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -56,6 +58,18 @@ WINDOW_TITLE = "AI Assistant / CrysPy Editor"
 PLACEHOLDER = "Ask the question or request an action"
 PLACEHOLDER_ANSWER = "Answer the question ('cancel' to stop)"
 N_MAX_BUTTON = 60  # characters of the label of a button of a possible answer
+# modes of the assistant (the list under the Stop button): (key, label, tooltip)
+MODE_ACT, MODE_PLAN, MODE_RR = "act", "plan", "rr"
+L_MODES = (
+    (MODE_ACT, "Act", "Act: the assistant does the action you ask and stops; it does not go on to the "
+                      "next step by itself"),
+    (MODE_PLAN, "Plan", "Plan first: the assistant writes the steps as a recipe and changes nothing; you "
+                        "run the plan, change it in words or save it"),
+    (MODE_RR, RR_LABEL, "Rock-and-Roll: choosing it starts the analysis of the opened file. The assistant "
+                        "chooses every step itself on a copy of the model, asks nothing and writes the "
+                        "report _report_md of the file (shown in its View tab; saved with the file)"),
+)
+PLACEHOLDER_RR = "R@R: the assistant analyses the file; write a remark to start it again with it"
 # (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
 L_APPROVE_CLASSES = (
     ("read", "reading", "Actions that only show information (list, show, describe, help)"),
@@ -494,12 +508,14 @@ class AskWorker(QObject):
     step_text = pyqtSignal(str)  # a step of the work by a recipe, as it goes
     thinking_text = pyqtSignal(str)  # the thinking of the model as it goes, "" starts a reply
     progress_text = pyqtSignal(str)  # iterations of a long action (refinement)
+    report_changed = pyqtSignal()  # the report _report_md of the object was written (R@R)
 
-    def __init__(self, assistant: Assistant, question: str, cryspy_object):
+    def __init__(self, assistant: Assistant, question: str, cryspy_object, flag_rock_and_roll: bool = False):
         super().__init__()
         self.assistant = assistant
         self.question = question
         self.cryspy_object = cryspy_object
+        self.flag_rock_and_roll = flag_rock_and_roll  # question: the remark of the user, may be ""
         self.time_progress = 0.
 
     def on_progress(self, info: dict):
@@ -517,9 +533,15 @@ class AskWorker(QObject):
             model.on_thinking = self.thinking_text.emit
         set_progress(self.on_progress)
         try:
-            self.finished.emit(self.assistant.ask(
-                self.question, self.cryspy_object, on_action=self.action_started.emit,
-                on_step=self.step_text.emit))
+            if self.flag_rock_and_roll:
+                result = self.assistant.ask_rock_and_roll(
+                    self.cryspy_object, remark=self.question, on_action=self.action_started.emit,
+                    on_step=self.step_text.emit, on_report=self.report_changed.emit)
+            else:
+                result = self.assistant.ask(
+                    self.question, self.cryspy_object, on_action=self.action_started.emit,
+                    on_step=self.step_text.emit)
+            self.finished.emit(result)
         except BaseException as e:  # noqa: BLE001 - the thread must end with a signal
             traceback.print_exc()
             self.error.emit(f"{type(e).__name__}: {e}")
@@ -584,6 +606,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     signal_object_changed = pyqtSignal()
     signal_model_loaded = pyqtSignal(str)  # model path, empty if failed
+    signal_report_changed = pyqtSignal()  # R@R wrote the report: the main window shows it
 
     def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
         super().__init__(parent, QtCore.Qt.Window)
@@ -661,12 +684,15 @@ class AssistantWindow(QtWidgets.QWidget):
         layout_input = QtWidgets.QHBoxLayout()
         layout_input.addWidget(self.input_line, 1)
         layout_buttons = QtWidgets.QVBoxLayout()
-        # Plan mode: the model writes the steps first, the user runs them (Assistant.ask_plan)
-        self.button_plan = QtWidgets.QPushButton("Plan")
-        self.button_plan.setCheckable(True)
-        self.button_plan.setToolTip("Plan first: the assistant writes the steps as a recipe and changes "
-                                    "nothing; you run the plan, change it in words or save it")
-        layout_buttons.addWidget(self.button_plan, 0, QtCore.Qt.AlignBottom)
+        # Act, Plan (Assistant.ask_plan) or R@R (Assistant.ask_rock_and_roll): choosing
+        # R@R starts the analysis of the file, also when it is chosen again
+        self.combo_mode = QtWidgets.QComboBox()
+        for index, (key, label, tooltip) in enumerate(L_MODES):
+            self.combo_mode.addItem(label, key)
+            self.combo_mode.setItemData(index, tooltip, QtCore.Qt.ToolTipRole)
+        self.combo_mode.setToolTip("\n".join(tooltip for _, _, tooltip in L_MODES))
+        self.combo_mode.activated[int].connect(self.on_mode_chosen)
+        layout_buttons.addWidget(self.combo_mode, 0, QtCore.Qt.AlignBottom)
         # the step-by-step work of the assistant stops after the running action
         self.button_stop = QtWidgets.QPushButton("Stop")
         self.button_stop.setToolTip("Stop the step-by-step work after the running action")
@@ -941,27 +967,64 @@ class AssistantWindow(QtWidgets.QWidget):
         self.history_view.append(f"<pre style='white-space: pre-wrap'>{html.escape(text)}</pre>")
         self.history_view.moveCursor(QtGui.QTextCursor.End)
 
+    def mode(self) -> str:
+        """MODE_ACT, MODE_PLAN or MODE_RR chosen in the window."""
+        return self.combo_mode.currentData() or MODE_ACT
+
+    def set_mode(self, mode: str):
+        """Choose the mode without starting anything (settings at start)."""
+        index = self.combo_mode.findData(mode)
+        self.combo_mode.setCurrentIndex(max(index, 0))
+        self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
+
+    def on_mode_chosen(self, index: int):
+        """The user chose a mode in the list: R@R starts the analysis."""
+        self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
+        if self.mode() == MODE_RR:
+            self.start_rock_and_roll()
+
+    def start_rock_and_roll(self, remark: str = ""):
+        """The analysis of the opened file in the mode R@R; its automatic
+        request is shown under 'R@R:', a remark typed by the user under
+        'You:'."""
+        if self.is_busy():
+            return
+        if remark:
+            self.append_history("You", remark)
+        else:
+            self.append_history(RR_LABEL, RR_REQUEST)
+        self._start_request(remark, flag_rock_and_roll=True)
+
     def on_send(self):
         question = self.input_line.text().strip()
         if question == "" or self.is_busy():
             return
-        assistant = self.take_assistant()
-        assistant.flag_plan_mode = self.button_plan.isChecked()
+        if self.mode() == MODE_RR and not self.take_assistant().is_asking():
+            self.input_line.clear()
+            self.start_rock_and_roll(question)
+            return
         self.append_history("You", question)
+        self._start_request(question)
+
+    def _start_request(self, question: str, flag_rock_and_roll: bool = False):
+        assistant = self.take_assistant()
+        assistant.flag_plan_mode = self.mode() == MODE_PLAN
         self.thoughts_view.clear()  # the thinking of this request only
         self.input_line.clear()
         self.input_line.setEnabled(False)
+        self.combo_mode.setEnabled(False)
         self.input_line.setPlaceholderText("Thinking...")
         cryspy_object = None
         if self.take_cryspy_object is not None:
             cryspy_object = self.take_cryspy_object()
-        worker = AskWorker(assistant, question, cryspy_object)
+        worker = AskWorker(assistant, question, cryspy_object, flag_rock_and_roll=flag_rock_and_roll)
         self.button_stop.setEnabled(True)
         worker.action_started.connect(
             lambda action: self.input_line.setPlaceholderText(f"Running '{action}'... (Stop ends the work)"))
         worker.step_text.connect(self.append_step)
         worker.thinking_text.connect(self.append_thinking)
         worker.progress_text.connect(self.input_line.setPlaceholderText)
+        worker.report_changed.connect(self.signal_report_changed.emit)
         self._start_thread(worker, self.on_reply, self.on_error)
 
     def on_stop(self):
@@ -973,11 +1036,17 @@ class AssistantWindow(QtWidgets.QWidget):
     def _ready_for_input(self, flag_question: bool = False):
         self.button_stop.setEnabled(False)
         self.input_line.setEnabled(True)
-        self.input_line.setPlaceholderText(PLACEHOLDER_ANSWER if flag_question else PLACEHOLDER)
+        self.combo_mode.setEnabled(True)
+        if flag_question:
+            self.input_line.setPlaceholderText(PLACEHOLDER_ANSWER)
+        else:
+            self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
         self.input_line.setFocus()
 
     def on_reply(self, result: dict):
         self.append_history("AI", result["text"])
+        if result.get("rock_and_roll"):  # matplotlib makes the figures in the thread of the window
+            add_session_figures(result["rock_and_roll"])
         flag_question = bool(result.get("question", False))
         self._ready_for_input(flag_question)
         l_link = []
@@ -1001,6 +1070,16 @@ class AssistantWindow(QtWidgets.QWidget):
         self._ready_for_input(self.take_assistant().is_asking())
 
 
+def take_saved_mode(d_setup: dict) -> str:
+    """The mode of the last session: Act or Plan ("assistant_plan_mode" of
+    older versions is Plan). R@R is not taken again: it would start the
+    analysis by itself at the next request."""
+    mode = d_setup.get("assistant_mode")
+    if mode is None:
+        mode = MODE_PLAN if d_setup.get("assistant_plan_mode", False) else MODE_ACT
+    return MODE_PLAN if mode == MODE_PLAN else MODE_ACT
+
+
 class AssistantController(QObject):
     """Menu "AI assistant" of the main window: Load local model, Show
     assistant, Unload model; loads the model of the last session at start.
@@ -1021,7 +1100,11 @@ class AssistantController(QObject):
             peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
-        self.window.button_plan.setChecked(bool(d_setup.get("assistant_plan_mode", False)))
+        # the report grows as R@R works: the tree and the View tab are made again
+        renew = getattr(main_window, "renew_w_object_panel", None)
+        if renew is not None:
+            self.window.signal_report_changed.connect(renew)
+        self.window.set_mode(take_saved_mode(d_setup))
         self.recipe_dialog = None
         self.documents_dialog = None
         init_user_recipe_folder()
@@ -1157,4 +1240,5 @@ class AssistantController(QObject):
         the folder of documents given in the chat)."""
         self.sync_document_folder()
         self.d_setup["assistant_window_visible"] = self.window.isVisible()
-        self.d_setup["assistant_plan_mode"] = self.window.button_plan.isChecked()
+        self.d_setup["assistant_mode"] = self.window.mode()
+        self.d_setup.pop("assistant_plan_mode", None)  # the setting of older versions
