@@ -135,7 +135,7 @@ def test_steps_of_a_recipe_not_done_are_named():
     l_step = [("", "get_recipe", {"name": "magnetic_structure_k"}, "Recipe magnetic_structure_k ..."),
               ("", "call_method", {"method": "add_magnetic_model", "model": 6}, "Model 6.")]
     l_line = form_steps_not_done(l_step)
-    assert l_line[0] == "Steps of the recipe magnetic_structure_k not done: irreps, models, convert, refine, moments."
+    assert l_line[0] == "Steps of the recipe magnetic_structure_k not done: find, irreps, models, convert, refine, moments."
     # without the object the conditions in words are left to the reader
     assert l_line[1].startswith("Steps of the recipe magnetic_structure_k not done, needed when their 'When' "
-                                "holds: find, rank, domains")
+                                "holds: rank, domains")
