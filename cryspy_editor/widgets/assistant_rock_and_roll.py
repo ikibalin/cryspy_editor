@@ -82,7 +82,8 @@ Work as a crystallographer does:
    model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
    structure) cannot be refined: find and add what the model lacks before refining anything there.
 3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
-   experiment; a step that changes nothing is undone and not repeated. When a refinement of several
+   experiment; a step that changes nothing is undone and not repeated. A parameter given a start value
+   (a guess, as an extinction radius) is refined first, alone or with the scale, before other ones. When a refinement of several
    parameters improves the fit but gives high correlations or unphysical values, do not just undo it:
    ask to refine them one by one (refine_one_by_one) and keep what improves the fit. An unphysical
    value with a good fit is a finding to judge (a negative B_iso may point to an absorption or an
