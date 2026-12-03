@@ -1,240 +1,292 @@
-"""The modes Act, Plan and R@R of the AI assistant. R@R analyses the opened
-file on its own: the actions work on a copy of the model, nobody is asked,
-and the report _report_md of the file is continued after every step."""
-import copy
+"""Rock and Roll (R@R in the chat): R@R takes the place of the person. It
+sends requests to the ordinary AI Assistant through the chat, answers its
+questions, analyses the replies and keeps its report _report_md (its
+memory); the assistant works on the object of the file."""
 import json
 import os
 
 import cryspy
 import pytest
 
-from cryspy_editor.widgets import assistant as assistant_module
-from cryspy_editor.widgets.assistant import NO_FILE, NO_MODEL, RR_NO_REPORT, Assistant
-from cryspy_editor.widgets.assistant_dialog import Dialog, Question
 from cryspy_editor.widgets.assistant_report import (
-    LABELS,
-    add_session_figures,
-    remove_report,
+    FIGURES_HEADING,
+    LOG_HEADING,
+    form_report,
     set_report_text,
-    take_next_session,
-    take_report_labels,
+    split_report,
     take_report_text,
 )
+from cryspy_editor.widgets.assistant_rock_and_roll import (
+    RR_LIMIT,
+    RR_LONG_MEMORY,
+    RR_NO_REQUEST,
+    RR_QUESTION,
+    RockAndRoll,
+)
 
-from test_assistant import RCIF, make_assistant
-from test_assistant_agent import final, step
+from test_assistant import RCIF, make_assistant, make_model, reply
 
-pytestmark = pytest.mark.skipif(not hasattr(cryspy, "ReportMd"),
-                                reason="CrysPy without the item _report_md (ReportMd)")
+need_report_md = pytest.mark.skipif(not hasattr(cryspy, "ReportMd"),
+                                    reason="CrysPy without the item _report_md (ReportMd)")
 
 F_POWDER = os.path.join(os.path.dirname(__file__), "..", "examples", "Fe3O4_5T_powder_1d", "main.rcif")
-D_SIMULATION = os.path.join(os.path.dirname(cryspy.__file__), "procedure_simulation")
-
-REPORT_FR = """# Rapport d'analyse
-
-## R@R 1 · 2026-11-30 10:00
-
-Le facteur d'échelle a été affiné : chi_sq/n passe de 20,1 à 13,7.
-
-### Conclusion
-
-Le décalage en 2θ reste à vérifier."""
-
-LABELS_FR = {"title": "Rapport d'analyse", "step": "Étape", "reason": "Raison", "result": "Résultat",
-             "conclusion": "Conclusion", "stop": "Raison de l'arrêt", "in_progress": "en cours",
-             "language": "French"}
 
 
-def load_single_crystal():
-    l_text = []
-    for name in ("crystal_Ho2Ti2O7.rcif", "diffrn_sc.rcif"):
-        with open(os.path.join(D_SIMULATION, name), "r") as fid:
-            l_text.append(fid.read())
-    return cryspy.str_to_globaln("global_\n" + "\n".join(l_text))
+def turn(request="", report_add="", report="", stop="", analysis="The reply is read."):
+    """Reply of the model as R@R."""
+    d_turn = {"analysis": analysis, "report_add": report_add, "request": request}
+    if report:
+        d_turn["report"] = report
+    if stop:
+        d_turn["stop"] = stop
+    return json.dumps(d_turn)
 
 
 def take_length_a(obj) -> float:
     return obj.data_cell.cell.length_a
 
 
-def test_first_session_creates_the_report_in_english_and_keeps_the_model():
-    obj = cryspy.str_to_globaln(RCIF)
-    assistant = make_assistant([
-        step("summarize_object", thought="What does the file hold?"),
-        step("set_parameter", {"path": "cell.length_a", "value": 5.5}, thought="Try a longer cell."),
-        final("## Results\nThe cell was set to 5.5 on the copy.\n\n## Why I stop\nNo data to judge it.")])
-    l_report = []
-    result = assistant.ask_rock_and_roll(obj, on_report=l_report.append)
-    # on_report gets the report; the caller (the window, in its thread) writes it
-    assert take_report_text(obj) == ""
-    set_report_text(obj, l_report[-1])
+# R@R alone (no Qt, no CrysPy object)
 
-    # the model of the file is not changed: the actions worked on a copy
-    assert take_length_a(obj) == pytest.approx(5.0)
-    assert take_length_a(result["rock_and_roll"]["working_object"]) == pytest.approx(5.5)
-    # the report grows after every step and is in the object (in memory)
-    assert len(l_report) == 3 and "(in progress)" in l_report[0] and "Step 2" not in l_report[0]
-    report = take_report_text(obj)
-    assert report.startswith("# Analysis report\n")
-    assert "## R@R 1 · " in report and "(in progress)" not in report
-    assert "### Step 1: `summarize_object {}`" in report
-    assert '### Step 2: `set_parameter {"path": "cell.length_a", "value": 5.5}`' in report
-    assert "**Reason:** Try a longer cell." in report
-    assert "No data to judge it." in report
-    assert "\n#### Results\n" in report and "\n## Why I stop" not in report  # below the session
-    assert "**Why the analysis stopped:** The assistant ended the analysis" in report
-    assert result["flag_object_changed"] is True  # the report: the window shows it, Undo returns it
-    assert result["question"] is False and result["options"] == []
-    # the model is told it is the first analysis and that it never asks
-    request = assistant.model.llm.l_messages[0][-1]["content"]
-    assert RR_NO_REPORT in request and "never ask the" in request and "in English" in request
-
-    # the report survives saving and loading the file
-    obj_2 = cryspy.str_to_globaln(obj.to_cif())
-    assert take_report_text(obj_2) == report
+def test_first_request_and_the_report_as_memory():
+    model = make_model([turn("What does the file hold?", report_add="# Analysis report\n\nStarted.")])
+    rock_and_roll = RockAndRoll(model, remark="look at the background too")
+    d_turn = rock_and_roll.next_turn(None)
+    assert d_turn == {"request": "What does the file hold?", "stop": None, "analysis": "The reply is read."}
+    assert rock_and_roll.analysis == "# Analysis report\n\nStarted."
+    messages = model.llm.l_messages[0]
+    assert "You are R@R" in messages[0]["content"] and "in English" in messages[0]["content"]
+    prompt = messages[1]["content"]
+    assert "first analysis of this file" in prompt and "first request" in prompt
+    assert "Remark of the person for this session: look at the background too" in prompt
 
 
-def test_existing_report_is_read_kept_and_continued_in_its_language():
-    obj = cryspy.str_to_globaln(RCIF)
-    obj.add_items([cryspy.ReportMd(md=REPORT_FR)])
-    assistant = make_assistant([json.dumps(LABELS_FR), step("list_parameters", thought="Paramètres affinés ?"),
-                                final("Rien de plus n'est justifié par les résultats.")])
-    assistant.ask_rock_and_roll(obj)
-    report = take_report_text(obj)
-    assert report.startswith(REPORT_FR + "\n\n")  # the old text is not changed
-    new_part = report[len(REPORT_FR):]
-    assert "## R@R 2 · " in new_part
-    assert "### Étape 1: `list_parameters {}`" in new_part and "**Raison:** Paramètres affinés ?" in new_part
-    assert "**Raison de l'arrêt:**" in new_part
-    # the old report is given to the model before it chooses the steps
-    request = assistant.model.llm.l_messages[1][-1]["content"]
-    assert "Le décalage en 2θ reste à vérifier." in request and "in French" in request
+def test_reply_of_the_assistant_is_analysed_and_logged():
+    report = form_report("# Analysis report\n\nOld text.", "", "- 2026-11-30 10:00 · R@R 1.1: Hi → no action")
+    model = make_model([turn("Calculate the model."), turn(report="# Analysis report\n\nchi_sq/n = 2.3",
+                                                           stop="The fit is good.")])
+    rock_and_roll = RockAndRoll(model, report)
+    assert rock_and_roll.session == 2
+    rock_and_roll.next_turn(None)
+    rock_and_roll.add_reply({"text": "[calculate] chi_sq/n = 2.3", "actions": [("calculate", {}, "chi_sq/n = 2.3")],
+                             "question": False})
+    d_turn = rock_and_roll.next_turn({"text": "[calculate] chi_sq/n = 2.3", "question": False})
+    assert d_turn["request"] is None and d_turn["stop"] == "The fit is good."
+    prompt = model.llm.l_messages[1][1]["content"]
+    assert "Your request: Calculate the model." in prompt and "[calculate] chi_sq/n = 2.3" in prompt
+    assert "Old text." in prompt and "R@R 1.1: Hi" in prompt  # the report and the log are its memory
+    rock_and_roll.finish(d_turn["stop"])
+    analysis, figures, log = split_report(rock_and_roll.report_text())
+    assert analysis == "# Analysis report\n\nchi_sq/n = 2.3"  # rewritten by R@R
+    assert "R@R 1.1: Hi" in log and "R@R 2.1: Calculate the model. → `calculate` ✓" in log
+    assert log.endswith("R@R 2.1: stopped: The fit is good.")
+    assert rock_and_roll.flag_calculated is True
 
 
-def test_report_labels():
-    assert take_report_labels(None, "") == (LABELS, "English")
-    assert take_report_labels(None, "# Analysis report\n\nThe scale is refined.")[1] == "English"
-    assert take_next_session(REPORT_FR) == 2 and take_next_session("") == 1
+def test_the_parts_of_the_program_stay_its_own():
+    """R@R rewrites its analysis; the log and the figures it writes are not taken."""
+    model = make_model([turn("Next.", report=f"# New\n\n{LOG_HEADING}\n\n- invented line")])
+    rock_and_roll = RockAndRoll(model, form_report("# Old", "", "- real line"))
+    rock_and_roll.next_turn(None)
+    assert split_report(rock_and_roll.report_text()) == ("# New", "", "- real line")
 
 
-def test_questions_are_never_asked(monkeypatch):
-    obj = cryspy.str_to_globaln(RCIF)
-
-    def run_tool_asking(name, cryspy_object, arguments, flag_user=False):
-        return Dialog(name, [Question("value", "Which value?", str)], lambda values: "done"), False
-    monkeypatch.setattr(assistant_module, "run_tool", run_tool_asking)
-    assistant = make_assistant([step("ask_user", {"questions": ["Which phase?"]}), step("set_parameter"),
-                                final("Stopped: the value of the parameter is not known.")])
-    result = assistant.ask_rock_and_roll(obj)
-    assert result["question"] is False and not assistant.is_asking()
-    l_result = [result for _, _, result in result["actions"]]
-    assert l_result[0].startswith("Error: the action 'ask_user' cannot be used here")
-    assert l_result[1].startswith("Error: set_parameter needs values only the user knows")
-    assert "Which value?" in l_result[1] and "nobody is asked" in l_result[1]
-    report = take_report_text(obj)
-    assert "Stopped: the value of the parameter is not known." in report
+def test_question_of_the_assistant_is_given_to_rock_and_roll():
+    model = make_model([turn("Refine the scale."), turn("yes")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    d_turn = rock_and_roll.next_turn({"text": "May I refine? (yes, always, no)", "question": True,
+                                      "answer_options": ["yes", "always", "no"]})
+    assert d_turn["request"] == "yes"
+    prompt = model.llm.l_messages[1][1]["content"]
+    assert RR_QUESTION in prompt and "Possible answers: yes, always, no." in prompt
 
 
-def test_no_claim_without_a_done_action_and_the_reason_of_the_stop():
-    obj = cryspy.str_to_globaln(RCIF)
-    assistant = make_assistant([step("fix_parameters", {"pattern": "no_such_parameter_*"}),
-                                step("refine_parameters", {"pattern": "no_such_parameter_*"}),
-                                step("set_parameter", {"path": "no.such", "value": 1}),
-                                final("All parameters are refined.")], settings={"auto_approve": ["read"]})
-    assistant.model.settings["max_steps"] = 3
-    result = assistant.ask_rock_and_roll(obj)
-    report = take_report_text(obj)
-    assert "All parameters are refined." not in report
-    assert "actions failed one after another" in report or "The limit of 3 actions" in report
-    assert all(str(result).startswith("Error") for _, _, result in result["actions"])
+def test_stop_without_a_request_after_the_limit_and_a_long_memory():
+    rock_and_roll = RockAndRoll(make_model(["not json"]))
+    assert rock_and_roll.next_turn(None)["stop"] == RR_NO_REQUEST
+    rock_and_roll = RockAndRoll(make_model([turn("a"), turn("b")]), max_requests=1)
+    rock_and_roll.next_turn(None)
+    assert rock_and_roll.next_turn({"text": "done"})["stop"] == RR_LIMIT.format(n=1)
+    model = make_model([turn("a")])
+    RockAndRoll(model, "x" * 10000).next_turn(None)
+    prompt = model.llm.l_messages[0][1]["content"]
+    assert RR_LONG_MEMORY.format(n=6000) in prompt and len(prompt) < 9000
 
 
-def test_without_model_or_file():
-    assert Assistant(None).ask_rock_and_roll(cryspy.str_to_globaln(RCIF))["text"] == NO_MODEL
+def test_tools_outside_the_object_are_errors_in_rock_and_roll():
     assistant = make_assistant([])
-    assert assistant.ask_rock_and_roll(None)["text"] == NO_FILE
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant.flag_rock_and_roll = True
+    result, flag_changed = assistant.run_tool_checked("save_fullprof_files", obj, {"file_pcr": "x.pcr"})
+    assert result.startswith("Error: save_fullprof_files acts outside the model") and flag_changed is False
+    assert not assistant.run_tool_checked("summarize_object", obj, {})[0].startswith("Error")
 
 
-@pytest.mark.parametrize("load", [lambda: cryspy.load_file(F_POWDER), load_single_crystal],
-                         ids=["powder", "single_crystal"])
-def test_figures_of_the_calculated_copy_stay_in_the_saved_file(qapp, load, tmp_path):
-    obj = load()
-    text_before = obj.to_cif()
-    assistant = make_assistant([step("calculate"), step("diagnose_fit"), final("The fit is described above.")])
-    result = assistant.ask_rock_and_roll(obj)
-    l_action = [action for action, _, result in result["actions"] if not result.startswith("Error")]
-    assert l_action == ["calculate", "diagnose_fit"]
-    assert add_session_figures(result["rock_and_roll"]) is True
+# R@R and the assistant in the window
+
+@pytest.fixture
+def chat(qapp, monkeypatch):
+    """The window of the assistant on an object; the threads run at once."""
+    from cryspy_editor.widgets.ui_assistant import AssistantWindow
+
+    def make(replies, obj=None, settings=None):
+        obj = cryspy.str_to_globaln(RCIF) if obj is None else obj
+        window = AssistantWindow(take_cryspy_object=lambda: obj, peek_cryspy_object=lambda: obj)
+        window.assistant = make_assistant(replies, settings=settings)
+
+        def start_thread(worker, on_finished, on_error):
+            window.l_worker.append(worker)
+            worker.finished.connect(on_finished)
+            worker.error.connect(on_error)
+            if not window.flag_hold:
+                worker.run()
+        window.l_worker, window.flag_hold = [], False
+        monkeypatch.setattr(window, "_start_thread", start_thread)
+        l_window.append(window)
+        return window, obj
+    l_window = []
+    yield make
+    for window in l_window:
+        window.deleteLater()
+
+
+@need_report_md
+def test_rock_and_roll_asks_the_assistant_like_a_person(chat):
+    window, obj = chat([
+        turn("Set the cell length a to 5.5.", report_add="# Analysis report\n\nThe cell is checked."),
+        reply(("set_parameter", {"path": "cell.length_a", "value": 5.5}), answer="The cell is set."),
+        turn(report_add="a = 5.5 Å now.", stop="Nothing more to check.")])
+    window.start_rock_and_roll()
+    text = window.history_view.toPlainText()
+    assert "R@R:\nSet the cell length a to 5.5." in text and "AI:\n" in text and "You:" not in text
+    assert "Rock and Roll ended: Nothing more to check." in text
+    # the assistant worked on the object of the file
+    assert take_length_a(obj) == pytest.approx(5.5)
+    analysis, _, log = split_report(take_report_text(obj))
+    assert analysis == "# Analysis report\n\nThe cell is checked.\n\na = 5.5 Å now."
+    assert "R@R 1.1: Set the cell length a to 5.5. → `set_parameter` ✓" in log
+    assert "stopped: Nothing more to check." in log
+    # the assistant never reads the report: it is not in its prompt
+    prompt_assistant = json.dumps(window.assistant.model.llm.l_messages[1])
+    assert "The cell is checked." not in prompt_assistant
+    # R@R read the reply of the assistant
+    assert "The cell is set." in window.assistant.model.llm.l_messages[2][1]["content"]
+    from cryspy_editor.widgets.ui_assistant import MODE_ACT
+    assert window.mode() == MODE_ACT and window.rock_and_roll is None
+    assert window.assistant.flag_rock_and_roll is False and not window.button_stop.isEnabled()
+
+
+@need_report_md
+def test_rock_and_roll_answers_the_questions_of_the_assistant(chat):
+    window, obj = chat([
+        turn("Set the cell length a to 5.5."),
+        reply(("set_parameter", {"path": "cell.length_a", "value": 5.5})),
+        turn("yes"),
+        turn(stop="Done.")], settings={"auto_approve": ["read"]})  # a change needs approval
+    window.start_rock_and_roll()
+    text = window.history_view.toPlainText()
+    assert "R@R:\nyes" in text
+    prompt = window.assistant.model.llm.l_messages[2][1]["content"]
+    assert RR_QUESTION in prompt and "Possible answers:" in prompt
+    assert take_length_a(obj) == pytest.approx(5.5)
+    assert "asks a question" in take_report_text(obj)
+
+
+@need_report_md
+def test_stop_of_the_person_ends_rock_and_roll_after_the_running_step(chat):
+    window, obj = chat([turn("Calculate the model.")])
+    window.flag_hold = True
+    window.start_rock_and_roll()
+    assert window.button_stop.isEnabled()
+    window.on_stop()
+    window.flag_hold = False
+    window.l_worker[-1].run()
+    text = window.history_view.toPlainText()
+    assert "Rock and Roll ended: Stopped by the person." in text
+    assert "R@R:\nCalculate the model." not in text  # the request is not sent
+    assert window.assistant.model.llm.replies == []
+    assert "stopped: Stopped by the person." in take_report_text(obj)
+
+
+@need_report_md
+def test_figures_of_the_calculated_object_stay_in_the_saved_file(chat, tmp_path):
+    window, obj = chat([turn("Calculate the model."), reply(("calculate", {})),
+                        turn(report_add="# Analysis report\n\nCalculated.", stop="Done.")],
+                       obj=cryspy.load_file(F_POWDER))
+    window.start_rock_and_roll()
     report = take_report_text(obj)
-    assert report.count("](data:image/png;base64,") == 1
-    # the model and the data of the file are not changed: only the report is new
-    obj_without_report = copy.deepcopy(obj)
-    remove_report(obj_without_report)
-    assert obj_without_report.to_cif() == text_before
-
+    assert FIGURES_HEADING in report and report.count("](data:image/png;base64,") == 1
     f_name = tmp_path / "analysed.rcif"
     f_name.write_text(obj.to_cif())
     obj_2 = cryspy.load_file(str(f_name))
     assert take_report_text(obj_2) == report
-    assert "<img alt=" in obj_2["report_md"].report_html()
     assert "src='data:image/png;base64," in obj_2["report_md"].report_html()
+
+
+def test_without_model_or_file(chat):
+    window, _ = chat([], obj=cryspy.str_to_globaln("global_"))
+    window.assistant = None
+    window.start_rock_and_roll()
+    assert "No model is loaded" in window.history_view.toPlainText()
+    window.assistant = make_assistant([])
+    window.start_rock_and_roll()
+    assert "No file is opened" in window.history_view.toPlainText() and window.rock_and_roll is None
 
 
 def test_modes_in_the_window(qapp, monkeypatch):
     from PyQt5 import QtCore, QtWidgets
 
-    from cryspy_editor.widgets.ui_assistant import MODE_ACT, MODE_PLAN, MODE_RR, AssistantController
+    from cryspy_editor.widgets.ui_assistant import (
+        MODE_ACT,
+        MODE_PLAN,
+        MODE_RR,
+        AssistantController,
+        take_saved_mode,
+    )
     main_window = QtWidgets.QMainWindow()
     d_setup = {"assistant_plan_mode": True}  # the setting of older versions
     controller = AssistantController(main_window, d_setup, lambda: True, lambda: None, lambda: None)
     window = controller.window
-    l_request = []
-    monkeypatch.setattr(window, "_start_request",
-                        lambda question, flag_rock_and_roll=False: l_request.append((question, flag_rock_and_roll)))
+    l_start, l_request = [], []
+    monkeypatch.setattr(window, "start_rock_and_roll", lambda remark="": l_start.append(remark))
+    monkeypatch.setattr(window, "_start_request", lambda question: l_request.append(question))
     try:
         assert window.mode() == MODE_PLAN
-        assert [window.combo_mode.itemText(i) for i in range(window.combo_mode.count())] == ["Act", "Plan", "R@R"]
-        # choosing R@R starts nothing: it offers the button that starts the analysis,
-        # whose automatic request is shown under "R@R:"
+        l_label = [window.combo_mode.itemText(i) for i in range(window.combo_mode.count())]
+        assert l_label == ["Act", "Plan", "Rock and Roll"]
+        # choosing Rock and Roll starts nothing: it offers the button that starts it
         window.combo_mode.setCurrentIndex(window.combo_mode.findData(MODE_RR))
         window.on_mode_chosen(window.combo_mode.currentIndex())
-        assert l_request == [] and window.l_link == [("rr", "Rock and Roll", "")]
+        assert l_start == [] and window.l_link == [("rr", "Rock and Roll", "")]
         window.on_link(QtCore.QUrl(f"act:{window.link_token}:0"))
-        assert l_request == [("", True)]
-        assert "R@R:" in window.history_view.toPlainText()
-        assert "You:" not in window.history_view.toPlainText()
-        # words typed by the user stay under "You:" and start R@R again with them
+        assert l_start == [""]
+        # words typed by the person start it with their remark
         window.input_line.setText("look at the background too")
         window.on_send()
-        assert l_request[-1] == ("look at the background too", True)
-        assert "You:\nlook at the background too" in window.history_view.toPlainText()
-        # R@R is not taken again at the next start; Act and Plan are
+        assert l_start[-1] == "look at the background too" and l_request == []
         controller.save_window_state()
         assert d_setup["assistant_mode"] == MODE_RR and "assistant_plan_mode" not in d_setup
-        # after the analysis the mode is Act: the next request does not start R@R
-        window.rr_object = cryspy.str_to_globaln(RCIF)
-        window.on_reply({"text": "The analysis is done.", "flag_object_changed": False, "question": False})
-        assert window.mode() == MODE_ACT
+        window.set_mode(MODE_ACT)
         window.input_line.setText("calculate")
         window.on_send()
-        assert l_request[-1] == ("calculate", False)
+        assert l_request == ["calculate"]
     finally:
         controller.shutdown()
         main_window.deleteLater()
-
-    from cryspy_editor.widgets.ui_assistant import take_saved_mode
+    # Rock and Roll is not taken again at the next start; Act and Plan are
     assert take_saved_mode({"assistant_mode": MODE_RR}) == MODE_ACT
     assert take_saved_mode({"assistant_mode": MODE_PLAN}) == MODE_PLAN
     assert take_saved_mode({}) == MODE_ACT
 
 
+@need_report_md
 def test_window_writes_the_report_and_renews_its_view_at_most_once_in_an_interval(qapp):
     from cryspy_editor.widgets.ui_assistant import AssistantWindow
-    window = AssistantWindow()
+    obj = cryspy.str_to_globaln(RCIF)
+    window = AssistantWindow(peek_cryspy_object=lambda: obj)
     l_renew = []
     window.signal_report_changed.connect(l_renew.append)
-    obj = cryspy.str_to_globaln(RCIF)
-    window.rr_object = obj
     try:
         # the first text adds the item _report_md: the tree is made again at once
         assert window.write_report("# Analysis report\n\nStep 1") is True
@@ -247,15 +299,11 @@ def test_window_writes_the_report_and_renews_its_view_at_most_once_in_an_interva
         assert l_renew == [True, False]
         window.on_report_timer()  # nothing new: nothing is renewed
         assert l_renew == [True, False]
-        # the end of R@R shows the last text and lets the object go
-        window.write_report("# Analysis report\n\nStep 4")
-        window.finish_report()
-        assert l_renew == [True, False, False] and window.rr_object is None
-        assert window.write_report("late text") is False and take_report_text(obj).endswith("Step 4")
     finally:
         window.deleteLater()
 
 
+@need_report_md
 def test_main_window_renews_only_the_view_that_shows_the_report(editor_window, monkeypatch):
     from cryspy_editor.ceditor import take_item
     main_window = editor_window
@@ -279,52 +327,31 @@ def test_main_window_renews_only_the_view_that_shows_the_report(editor_window, m
         assert l_call[-1] == ("tabs", way)
 
 
-def test_actions_outside_the_object_are_left_out_by_their_flag(monkeypatch):
-    from cryspy.procedure_assistant.tools import AssistantTool
+@need_report_md
+def test_rock_and_roll_in_real_threads(qapp):
+    """Every step starts a thread from the result of the step before: the
+    old thread ends first, only the current one makes the window free."""
+    import time
 
-    from cryspy_editor.widgets.assistant import take_rock_and_roll_actions
-    from cryspy_editor.widgets.assistant_agent import ASK_ACTION
-    l_action = take_rock_and_roll_actions()
-    assert ASK_ACTION not in l_action
-    assert {"calculate", "refine", "diagnose_fit", "summarize_object"} <= set(l_action)
-    assert not {"add_crystal_from_cod", "save_fullprof_files", "save_recipe", "index_documents"} & set(l_action)
-    # a new tool is left out by its flag, without a list of names
-    d_tools = dict(assistant_module.D_TOOLS)
-    d_tools["upload_results"] = AssistantTool("upload_results", "Upload.", lambda obj: "", flag_outside_object=True)
-    d_tools["show_more"] = AssistantTool("show_more", "Show.", lambda obj: "")
-    monkeypatch.setattr(assistant_module, "D_TOOLS", d_tools)
-    l_action = take_rock_and_roll_actions()
-    assert "upload_results" not in l_action and "show_more" in l_action
-
-
-def test_model_of_rock_and_roll_is_taken_on_request_and_undone(editor_window):
-    from types import SimpleNamespace
-
-    from PyQt5 import QtCore
-
-    from cryspy_editor.widgets.ui_assistant import RR_TAKE
-    main_window = editor_window
-    window = main_window.assistant_controller.window
-    obj = main_window.take_rcif_object()  # the state before R@R is kept for Undo
-    set_report_text(obj, "# Analysis report\n\n## R@R 1 · 2026-12-03 10:00")
-    crystal_name = obj.items[0].get_name()
-    length_a = obj.items[0].cell.length_a
-    working_object = copy.deepcopy(obj)
-    remove_report(working_object)
-    working_object.items[0].cell.length_a = length_a + 0.1  # a better model found by R@R
-    session = SimpleNamespace(write=None)
-    window.on_reply({"text": "The fit is better.", "flag_object_changed": True, "question": False,
-                     "rock_and_roll": {"working_object": working_object, "session": session,
-                                       "flag_calculated": False}})
-    assert [link[0] for link in window.l_link] == ["undo", "take_rr"]
-    assert main_window.rcif_object is obj  # nothing is taken without the click
-    window.on_link(QtCore.QUrl(f"act:{window.link_token}:1"))
-    assert main_window.rcif_object is working_object
-    assert main_window.rcif_object[crystal_name].cell.length_a == pytest.approx(length_a + 0.1)
-    assert take_report_text(main_window.rcif_object).startswith("# Analysis report")  # the report is kept
-    assert f"You:\n{RR_TAKE}" in window.history_view.toPlainText()
-    # Undo gives the model before
-    assert [link[0] for link in window.l_link] == ["undo"]
-    window.on_link(QtCore.QUrl(f"act:{window.link_token}:0"))
-    assert main_window.rcif_object[crystal_name].cell.length_a == pytest.approx(length_a)
-    assert take_report_text(main_window.rcif_object).startswith("# Analysis report")
+    from cryspy_editor.widgets.ui_assistant import AssistantWindow
+    obj = cryspy.str_to_globaln(RCIF)
+    window = AssistantWindow(take_cryspy_object=lambda: obj, peek_cryspy_object=lambda: obj)
+    window.assistant = make_assistant([
+        turn("Set the cell length a to 5.5."),
+        reply(("set_parameter", {"path": "cell.length_a", "value": 5.5})),
+        turn("What is the cell now?"),
+        reply(answer="a = 5.5"),
+        turn(stop="Done.")])
+    try:
+        window.start_rock_and_roll()
+        time_end = time.monotonic() + 20
+        while (window.rock_and_roll is not None or window.is_busy()) and time.monotonic() < time_end:
+            qapp.processEvents()
+            time.sleep(0.01)
+        assert window.rock_and_roll is None and not window.is_busy()
+        text = window.history_view.toPlainText()
+        assert text.count("R@R:\n") == 3 and "Rock and Roll ended: Done." in text
+        assert take_length_a(obj) == pytest.approx(5.5)
+    finally:
+        window.shutdown()
+        window.deleteLater()

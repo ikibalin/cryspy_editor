@@ -114,9 +114,7 @@ class Agent:
     ask in the middle of its work, e.g. with the action ask_user);
     l_action: names of the actions the model may call;
     take_json_object(text) -> dict or None;
-    max_steps: the most actions for one request;
-    on_observe(thought, action, arguments, result): set after the creation
-    to follow every result (e.g. to write a report as the work goes)."""
+    max_steps: the most actions for one request."""
 
     def __init__(self, model, run_tool: Callable, l_action: List[str], take_json_object: Callable,
                  max_steps: int = MAX_AGENT_STEPS):
@@ -125,7 +123,6 @@ class Agent:
         self.run_tool = run_tool
         self.l_action = list(l_action)
         self.take_json_object = take_json_object
-        self.on_observe: Optional[Callable] = None
 
     def run(self, system_prompt: str, history: list, question: str, cryspy_object=None,
             on_action: Optional[Callable] = None, should_stop: Optional[Callable] = None,
@@ -196,8 +193,6 @@ class Agent:
         if on_step is not None:
             on_step(form_step_result_text(action, result))
         state["l_step"].append((thought, action, arguments, result))
-        if self.on_observe is not None:
-            self.on_observe(thought, action, arguments, result)
         state["n_error"] = state["n_error"] + 1 if result.startswith("Error") else 0
         flag_guide = action in GUIDE_ACTIONS and not str(result).startswith("Error")
         n_max = N_MAX_GUIDE if flag_guide else N_MAX_OBSERVATION

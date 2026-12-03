@@ -1,69 +1,62 @@
-"""The report of R@R given to the model and shown in the View tab (functions
-without the item _report_md of CrysPy, so they run with any CrysPy)."""
+"""The report of Rock and Roll: its parts (the analysis of R@R, the figures
+and the log of the program) and its view (functions without the item
+_report_md of CrysPy, so they run with any CrysPy)."""
 import base64
 
 import cryspy
 import pytest
 
 from cryspy_editor.widgets.assistant_report import (
-    CONTEXT_CUT,
-    LABELS,
-    SessionReport,
-    form_report_context,
+    FIGURES_HEADING,
+    LOG_HEADING,
+    form_log_line,
+    form_report,
+    is_calculated,
+    split_report,
+    take_next_session,
+    take_report_language,
 )
 
-
-def form_report(n_session: int, n_step: int, labels: dict = LABELS) -> str:
-    l_text = [""]
-
-    def write(text: str) -> bool:
-        l_text[0] = text
-        return True
-    for i_session in range(n_session):
-        session = SessionReport(l_text[0], labels, write)
-        for i_step in range(n_step):
-            # a result line looking like a heading stays inside its code block
-            session.add_step(f"reason {i_session}.{i_step}", "calculate", {},
-                             f"chi_sq/n = {i_step}\n### not a heading {i_session}.{i_step}")
-        session.finish(f"Conclusion of session {i_session}.", f"stop {i_session}")
-    return l_text[0]
+ANALYSIS = "# Analysis of Fe3O4\n\nThe scale is refined: chi_sq/n 20.1 -> 13.7.\n\n## Next steps\n\nCheck the zero shift."
+FIGURES = "*Figures of CrysPy at the end of the session R@R 1.*\n\n![pnd: fit](data:image/png;base64,AAAA)"
+LOG = ("- 2026-12-03 10:00 · R@R 1.1: What does the file hold? → `summarize_object` ✓\n"
+       "- 2026-12-03 10:01 · R@R 1.2: Refine the scale. → `refine` ✓")
 
 
-def test_context_has_the_conclusions_of_earlier_sessions_and_the_last_one_in_full():
-    report = form_report(3, 2)
-    context = form_report_context(report)
-    for i_session in range(3):
-        assert f"## R@R {i_session + 1} · " in context
-        assert f"Conclusion of session {i_session}." in context and f"stop {i_session}" in context
-    # the steps of the earlier sessions are left out, those of the last one kept
-    assert "reason 0.0" not in context and "not a heading 1.1" not in context
-    assert context.count("(2 steps of this session are left out here.)") == 2
-    assert "reason 2.0" in context and "### not a heading 2.1" in context
+def test_parts_of_the_report():
+    report = form_report(ANALYSIS, FIGURES, LOG)
+    assert report.index(ANALYSIS) < report.index(FIGURES_HEADING) < report.index(LOG_HEADING)
+    assert split_report(report) == (ANALYSIS, FIGURES, LOG)
+    # the parts are found in any order, the text of R@R is all the rest
+    report_2 = f"{LOG_HEADING}\n\n{LOG}\n\n{FIGURES_HEADING}\n\n{FIGURES}"
+    assert split_report(ANALYSIS + "\n\n" + report_2) == (ANALYSIS, FIGURES, LOG)
+    assert split_report("") == ("", "", "")
+    assert form_report("", "", "") == ""
+    assert form_report(ANALYSIS, "", "") == ANALYSIS + "\n"
+    # "## Log of R@R" inside a line is not a heading
+    assert split_report(f"The {LOG_HEADING} is kept.") == (f"The {LOG_HEADING} is kept.", "", "")
 
 
-def test_context_steps_are_found_in_any_language_of_the_labels():
-    labels = dict(LABELS, step="Étape", conclusion="Conclusion", stop="Raison de l'arrêt")
-    context = form_report_context(form_report(2, 1, labels))
-    assert "### Étape 1:" in context and context.count("### Étape 1:") == 1
+def test_sessions_are_counted_in_the_log_and_in_older_reports():
+    assert take_next_session("") == 1
+    assert take_next_session(form_report(ANALYSIS, "", LOG)) == 2
+    assert take_next_session("# Report\n\n## R@R 3 · 2026-11-30 10:00\n\nText.") == 4  # the report of 0.21.x
 
 
-def test_context_is_limited():
-    report = form_report(30, 10)
-    context = form_report_context(report, n_max=3000)
-    assert len(report) > 30000
-    assert len(context) <= 3000 + len(CONTEXT_CUT) + 2
-    assert context.startswith(CONTEXT_CUT) and "Conclusion of session 29." in context
-    # a long last session loses its steps before the start of the report is cut
-    context = form_report_context(form_report(1, 40), n_max=3000)
-    assert "reason 0.0" not in context and "Conclusion of session 0." in context
-    assert not context.startswith(CONTEXT_CUT)
-    assert form_report_context("") == ""
+def test_log_line_has_the_actions_really_done():
+    l_action = [("calculate", {}, "chi_sq/n = 2.3"), ("refine", {"a": 1}, "Error: no parameter")]
+    line = form_log_line(2, 3, "Calculate\nand refine.", l_action, False)
+    assert line.endswith("R@R 2.3: Calculate and refine. → `calculate` ✓, `refine` ✗")
+    assert form_log_line(1, 1, "Hi", [], False).endswith("→ no action")
+    assert form_log_line(1, 1, "Hi", [], True).endswith("→ asks a question")
+    assert "..." in form_log_line(1, 1, "x" * 500, [], False)
+    assert is_calculated(l_action) and not is_calculated(l_action[1:])
 
 
-def test_context_without_images():
-    s_data = base64.b64encode(b"\x89PNG not really").decode("ascii")
-    context = form_report_context(f"# Analysis report\n\n![pnd: fit](data:image/png;base64,{s_data})")
-    assert "![pnd: fit](image)" in context and s_data not in context
+def test_report_language():
+    assert take_report_language("") == "English"
+    assert take_report_language(ANALYSIS) == "English"
+    assert take_report_language("Le facteur d'échelle a été affiné, le décalage reste à vérifier.") != "English"
 
 
 @pytest.mark.skipif(not hasattr(cryspy, "md_to_html"), reason="CrysPy without md_to_html")
@@ -83,22 +76,3 @@ def test_view_shows_images_of_the_report(qapp):
     assert label.sizeHint().width() >= 40 and label.sizeHint().height() >= 30
     label.setText(cryspy.md_to_html("![fit](data:image/png;base64,AAAA)"))  # not an image
     assert label.sizeHint().width() < 40
-
-
-def test_file_keeps_the_images_of_the_last_session_only():
-    l_text = [""]
-
-    def write(text: str) -> bool:
-        l_text[0] = text
-        return True
-    for i_session in range(3):
-        session = SessionReport(l_text[0], LABELS, write)
-        session.finish(f"Conclusion {i_session}.", "stop")
-        session.add_figures(f"### Figures\n\n![pnd {i_session}: fit](data:image/png;base64,AAAA{i_session})")
-    report = l_text[0]
-    assert report.count("](data:image/png;base64,") == 1 and "AAAA2" in report
-    assert "*[pnd 0: fit]*" in report and "*[pnd 1: fit]*" in report
-    # a session without figures keeps the images of the one before
-    session = SessionReport(report, LABELS, write)
-    session.finish("No calculation.", "stop")
-    assert "AAAA2" in l_text[0]
