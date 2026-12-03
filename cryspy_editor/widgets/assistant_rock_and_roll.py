@@ -73,7 +73,10 @@ Work as a crystallographer does:
    model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
    structure) cannot be refined: find and add what the model lacks before refining anything there.
 3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
-   experiment; a step that changes nothing is undone and not repeated.
+   experiment; a step that changes nothing is undone and not repeated. Numbers of a table of tested
+   models (a ranking) belong to refined copies: the model of the file has them only when its own
+   calculation gives them, so judge it by diagnose_fit after the model is added.
+4. A reply that names steps of a recipe not done means the work stopped before them: ask for them.
 A recipe runs many steps on all the experiments it is for: use it only when its goal is yours and
 the model can describe these experiments; otherwise ask for the single steps.
 When a reply does not answer your request, do not repeat it: name the action ("Calculate the model.",
@@ -107,7 +110,8 @@ RR_QUESTION = ("The AI Assistant asks you this question in the middle of its wor
                "\"{task}\" and waits for the answer: give the answer itself in \"request\" (yes, no, a "
                "value or one of the possible answers), never a new request; the work then goes on. The "
                "assistant asks again for every action that needs the value, so a question you have answered "
-               "before is answered again.")
+               "before is answered again. A value the replies do not give and you cannot know (the size of "
+               "the crystal, a condition of the experiment) is never guessed: answer \"cancel\".")
 RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assistant: it is still working on "
                   "your request. Answer the question itself in \"request\" (or \"cancel\" to stop that work).")
 RR_REPEATED = ("You sent this request before in this session and the reply is above: do not send it "
