@@ -120,11 +120,6 @@ the steps: do not repeat the steps it shows done unless the data or the model ch
 and check its important conclusions against the current data and model.
 
 {report}"""
-# actions R@R never uses: questions to the user, writing to the CookBook,
-# files and internet (the analysis works on the copy of the model only)
-RR_EXCLUDED_ACTIONS = frozenset({
-    ASK_ACTION, "get_recipe_guide", "check_recipe_text", "save_recipe", "index_documents",
-    "add_crystal_from_cod", "add_fullprof_files", "save_fullprof_files"})
 NO_FILE = "No file is opened: R@R analyses the opened rcif file. Open a file and choose R@R again."
 NO_REPORT_ITEM = ("This version of CrysPy has no item _report_md (ReportMd), where R@R keeps its report: "
                   "update CrysPy to analyse the file in the mode R@R.")
@@ -676,6 +671,16 @@ class LocalModel:
         return answer
 
 
+def take_rock_and_roll_actions() -> list:
+    """The actions of R@R: all but the questions to the user and the tools
+    that act outside the object (flag_outside_object of the tools of
+    CrysPy: files, the CookBook, the internet), since the analysis works on
+    a copy of the model only. A new tool of these kinds is left out by its
+    flag, not by its name."""
+    return [name for name, tool in D_TOOLS.items()
+            if name != ASK_ACTION and not getattr(tool, "flag_outside_object", False)]
+
+
 class Assistant:
     """Chat with a model (an object with chat(messages, flag_json) -> str,
     such as LocalModel) that chooses the actions of CrysPy."""
@@ -1124,7 +1129,7 @@ class Assistant:
                         "nobody is asked: give them in the arguments or choose another action."), False
             return result, flag_changed
 
-        l_action = [name for name in D_TOOLS if name not in RR_EXCLUDED_ACTIONS]
+        l_action = take_rock_and_roll_actions()
         max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
         agent = Agent(self.model, run_tool_rr, l_action, take_json_object, max_steps=max_steps)
         agent.on_observe = session.add_step

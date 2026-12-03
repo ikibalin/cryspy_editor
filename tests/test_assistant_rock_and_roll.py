@@ -271,3 +271,21 @@ def test_main_window_renews_only_the_view_that_shows_the_report(editor_window, m
         main_window.w_item_tabs.item_way_in_w_item_tabs = way
         main_window.renew_report_view(False)
         assert l_call[-1] == ("tabs", way)
+
+
+def test_actions_outside_the_object_are_left_out_by_their_flag(monkeypatch):
+    from cryspy.procedure_assistant.tools import AssistantTool
+
+    from cryspy_editor.widgets.assistant import take_rock_and_roll_actions
+    from cryspy_editor.widgets.assistant_agent import ASK_ACTION
+    l_action = take_rock_and_roll_actions()
+    assert ASK_ACTION not in l_action
+    assert {"calculate", "refine", "diagnose_fit", "summarize_object"} <= set(l_action)
+    assert not {"add_crystal_from_cod", "save_fullprof_files", "save_recipe", "index_documents"} & set(l_action)
+    # a new tool is left out by its flag, without a list of names
+    d_tools = dict(assistant_module.D_TOOLS)
+    d_tools["upload_results"] = AssistantTool("upload_results", "Upload.", lambda obj: "", flag_outside_object=True)
+    d_tools["show_more"] = AssistantTool("show_more", "Show.", lambda obj: "")
+    monkeypatch.setattr(assistant_module, "D_TOOLS", d_tools)
+    l_action = take_rock_and_roll_actions()
+    assert "upload_results" not in l_action and "show_more" in l_action
