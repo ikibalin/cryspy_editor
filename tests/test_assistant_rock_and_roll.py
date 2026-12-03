@@ -15,6 +15,7 @@ from cryspy_editor.widgets.assistant_report import (
     LABELS,
     add_session_figures,
     remove_report,
+    set_report_text,
     take_next_session,
     take_report_labels,
     take_report_text,
@@ -63,7 +64,10 @@ def test_first_session_creates_the_report_in_english_and_keeps_the_model():
         step("set_parameter", {"path": "cell.length_a", "value": 5.5}, thought="Try a longer cell."),
         final("## Results\nThe cell was set to 5.5 on the copy.\n\n## Why I stop\nNo data to judge it.")])
     l_report = []
-    result = assistant.ask_rock_and_roll(obj, on_report=lambda: l_report.append(take_report_text(obj)))
+    result = assistant.ask_rock_and_roll(obj, on_report=l_report.append)
+    # on_report gets the report; the caller (the window, in its thread) writes it
+    assert take_report_text(obj) == ""
+    set_report_text(obj, l_report[-1])
 
     # the model of the file is not changed: the actions worked on a copy
     assert take_length_a(obj) == pytest.approx(5.0)
@@ -216,3 +220,54 @@ def test_modes_in_the_window(qapp, monkeypatch):
     assert take_saved_mode({"assistant_mode": MODE_RR}) == MODE_ACT
     assert take_saved_mode({"assistant_mode": MODE_PLAN}) == MODE_PLAN
     assert take_saved_mode({}) == MODE_ACT
+
+
+def test_window_writes_the_report_and_renews_its_view_at_most_once_in_an_interval(qapp):
+    from cryspy_editor.widgets.ui_assistant import AssistantWindow
+    window = AssistantWindow()
+    l_renew = []
+    window.signal_report_changed.connect(l_renew.append)
+    obj = cryspy.str_to_globaln(RCIF)
+    window.rr_object = obj
+    try:
+        # the first text adds the item _report_md: the tree is made again at once
+        assert window.write_report("# Analysis report\n\nStep 1") is True
+        assert take_report_text(obj).endswith("Step 1") and l_renew == [True]
+        # the next texts are written at once, shown after the interval only
+        window.write_report("# Analysis report\n\nStep 2")
+        window.write_report("# Analysis report\n\nStep 3")
+        assert take_report_text(obj).endswith("Step 3") and l_renew == [True]
+        window.on_report_timer()
+        assert l_renew == [True, False]
+        window.on_report_timer()  # nothing new: nothing is renewed
+        assert l_renew == [True, False]
+        # the end of R@R shows the last text and lets the object go
+        window.write_report("# Analysis report\n\nStep 4")
+        window.finish_report()
+        assert l_renew == [True, False, False] and window.rr_object is None
+        assert window.write_report("late text") is False and take_report_text(obj).endswith("Step 4")
+    finally:
+        window.deleteLater()
+
+
+def test_main_window_renews_only_the_view_that_shows_the_report(editor_window, monkeypatch):
+    from cryspy_editor.ceditor import take_item
+    main_window = editor_window
+    obj = main_window.rcif_object
+    l_call = []
+    monkeypatch.setattr(main_window, "renew_w_object_panel", lambda: l_call.append("tree"))
+    monkeypatch.setattr(main_window, "renew_w_item_tabs", lambda way: l_call.append(("tabs", way)))
+    set_report_text(obj, "# Analysis report")
+    main_window.renew_report_view(True)  # a new item: the tree
+    assert l_call == ["tree"]
+    # another item is shown (and maybe edited): it is not made again
+    way_crystal = (obj.items[0].get_name(), )
+    assert take_item(obj, way_crystal) is obj.items[0]
+    main_window.w_item_tabs.item_way_in_w_item_tabs = way_crystal
+    main_window.renew_report_view(False)
+    assert l_call == ["tree"]
+    # the report or the whole object is shown: its tabs are made again
+    for way in [("report_md", ), None]:
+        main_window.w_item_tabs.item_way_in_w_item_tabs = way
+        main_window.renew_report_view(False)
+        assert l_call[-1] == ("tabs", way)

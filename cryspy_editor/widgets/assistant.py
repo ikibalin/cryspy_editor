@@ -126,8 +126,8 @@ RR_EXCLUDED_ACTIONS = frozenset({
     ASK_ACTION, "get_recipe_guide", "check_recipe_text", "save_recipe", "index_documents",
     "add_crystal_from_cod", "add_fullprof_files", "save_fullprof_files"})
 NO_FILE = "No file is opened: R@R analyses the opened rcif file. Open a file and choose R@R again."
-NO_REPORT_ITEM = ("This version of CrysPy has no item _report_md (ReportMd): the report is not kept in "
-                  "the file. Update CrysPy.")
+NO_REPORT_ITEM = ("This version of CrysPy has no item _report_md (ReportMd), where R@R keeps its report: "
+                  "update CrysPy to analyse the file in the mode R@R.")
 RR_STOP_FINAL = "The assistant ended the analysis (see the conclusion)."
 RR_NO_CONCLUSION = "No conclusion was written by the model."
 RE_RECIPE_START = re.compile(r"^Recipe\s+[A-Za-z]", re.MULTILINE)
@@ -1080,7 +1080,10 @@ class Assistant:
         section after every action, the conclusion and the reason of the
         stop at the end; it stays in memory until the user saves the file.
         remark: words the user typed in the mode R@R (may be empty);
-        on_report(): called after every change of the report.
+        on_report(text): given the whole report after every change; it
+        writes the report into the object itself (the window does it in its
+        thread, while the user may work with the object). Without it the
+        report is written into the object here.
 
         Returns the reply of ask with "rock_and_roll": {"working_object":
         the copy after the actions, "session": SessionReport}; the figures
@@ -1088,6 +1091,7 @@ class Assistant:
         from cryspy_editor.widgets.assistant_report import (
             SessionReport,
             form_report_context,
+            is_report_supported,
             remove_report,
             set_report_text,
             take_report_labels,
@@ -1099,15 +1103,16 @@ class Assistant:
             return {"text": NO_MODEL, "actions": [], "flag_object_changed": False, "question": False}
         if cryspy_object is None or not getattr(cryspy_object, "items", []):
             return {"text": NO_FILE, "actions": [], "flag_object_changed": False, "question": False}
+        if not is_report_supported():
+            return {"text": NO_REPORT_ITEM, "actions": [], "flag_object_changed": False, "question": False}
         text_before = take_report_text(cryspy_object)
         labels, language = take_report_labels(self.model, text_before)
-        l_written = []
 
         def write(text: str) -> bool:
-            l_written.append(set_report_text(cryspy_object, text))
-            if on_report is not None:
-                on_report()
-            return l_written[-1]
+            if on_report is None:
+                return set_report_text(cryspy_object, text)
+            on_report(text)
+            return True
         session = SessionReport(text_before, labels, write, remark=remark)
         working_object = copy.deepcopy(cryspy_object)
         remove_report(working_object)
@@ -1136,9 +1141,7 @@ class Assistant:
         session.finish(conclusion or RR_NO_CONCLUSION, out["stopped"] or RR_STOP_FINAL)
         question = f"[{RR_LABEL}] {remark}".strip()
         reply = self.form_agent_reply(agent, question, dict(out, flag_object_changed=False), on_step)
-        if not all(l_written):
-            reply["text"] = f"{reply['text']}\n\n{NO_REPORT_ITEM}"
-        reply.update({"flag_object_changed": any(l_written), "options": [],
+        reply.update({"flag_object_changed": True, "options": [],  # the report is written
                       "rock_and_roll": {"working_object": working_object, "session": session,
                                         "flag_calculated": is_calculated(l_step)}})
         return reply

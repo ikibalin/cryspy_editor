@@ -34,6 +34,7 @@ from cryspy import (
 from cryspy import L_DATA_CLASS, L_ITEM_CLASS, L_LOOP_CLASS
 
 
+from cryspy_editor.widgets.assistant_report import REPORT_NAME
 from cryspy_editor.widgets.w_constraint_dialog import ConstraintDialog
 from cryspy_editor.widgets.w_parameters_dialog import ParametersDialog
 from cryspy_editor.widgets.w_procedure_dialog import (
@@ -1280,6 +1281,22 @@ class CMainWindow(QMainWindow):
             return False
         self.restore_history(l_entry[-1])
         return True
+
+    def renew_report_view(self, flag_new_item: bool = False):
+        """The AI assistant (R@R) wrote the report _report_md: the tree is
+        made again only when the item is new, the tabs only when they show
+        the report (the item or the whole object), so the selected item and
+        the edits of another item are kept."""
+        rcif_object = getattr(self, "rcif_object", None)
+        if rcif_object is None:
+            return
+        if flag_new_item:
+            self.renew_w_object_panel()
+            return
+        way_item = self.w_item_tabs.item_way_in_w_item_tabs
+        item = rcif_object if way_item is None else take_item(rcif_object, way_item)
+        if item is None or item is rcif_object or item is rcif_object[REPORT_NAME]:
+            self.renew_w_item_tabs(way_item)
 
     def assistant_object_changed(self):
         self.renew_w_object_panel()

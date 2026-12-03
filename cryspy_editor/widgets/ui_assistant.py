@@ -29,7 +29,7 @@ from cryspy_editor.widgets.assistant_commands import (
     form_completions,
     shorten,
 )
-from cryspy_editor.widgets.assistant_report import RR_LABEL, add_session_figures
+from cryspy_editor.widgets.assistant_report import REPORT_NAME, RR_LABEL, add_session_figures, set_report_text
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -471,6 +471,9 @@ class LoadWorker(QObject):
 
 # the progress of a long action is shown at most every PROGRESS_INTERVAL s
 PROGRESS_INTERVAL = 0.5
+# the report of R@R is shown again at most once in this time (ms): the tree
+# and the tabs of a large file are slow to make, and the user works there
+RR_RENEW_INTERVAL = 3000
 
 
 def form_progress_text(info: dict) -> str:
@@ -508,7 +511,7 @@ class AskWorker(QObject):
     step_text = pyqtSignal(str)  # a step of the work by a recipe, as it goes
     thinking_text = pyqtSignal(str)  # the thinking of the model as it goes, "" starts a reply
     progress_text = pyqtSignal(str)  # iterations of a long action (refinement)
-    report_changed = pyqtSignal()  # the report _report_md of the object was written (R@R)
+    report_changed = pyqtSignal(str)  # the whole report _report_md (R@R): the window writes it
 
     def __init__(self, assistant: Assistant, question: str, cryspy_object, flag_rock_and_roll: bool = False):
         super().__init__()
@@ -606,7 +609,9 @@ class AssistantWindow(QtWidgets.QWidget):
 
     signal_object_changed = pyqtSignal()
     signal_model_loaded = pyqtSignal(str)  # model path, empty if failed
-    signal_report_changed = pyqtSignal()  # R@R wrote the report: the main window shows it
+    # R@R wrote the report: the main window shows it; True when the item
+    # _report_md was added (the tree of the object changes)
+    signal_report_changed = pyqtSignal(bool)
 
     def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
         super().__init__(parent, QtCore.Qt.Window)
@@ -626,6 +631,14 @@ class AssistantWindow(QtWidgets.QWidget):
         self.take_cryspy_object = take_cryspy_object
         self.thread = None
         self.worker = None
+        # R@R: the object whose report is written (in the thread of the
+        # window, write_report) and the renewals of its view (renew_report)
+        self.rr_object = None
+        self.flag_report_pending, self.flag_report_new_item = False, False
+        self.timer_report = QtCore.QTimer(self)
+        self.timer_report.setSingleShot(True)
+        self.timer_report.setInterval(RR_RENEW_INTERVAL)
+        self.timer_report.timeout.connect(self.on_report_timer)
 
         layout = QtWidgets.QVBoxLayout(self)
 
@@ -1018,13 +1031,14 @@ class AssistantWindow(QtWidgets.QWidget):
         if self.take_cryspy_object is not None:
             cryspy_object = self.take_cryspy_object()
         worker = AskWorker(assistant, question, cryspy_object, flag_rock_and_roll=flag_rock_and_roll)
+        self.rr_object = cryspy_object if flag_rock_and_roll else None
         self.button_stop.setEnabled(True)
         worker.action_started.connect(
             lambda action: self.input_line.setPlaceholderText(f"Running '{action}'... (Stop ends the work)"))
         worker.step_text.connect(self.append_step)
         worker.thinking_text.connect(self.append_thinking)
         worker.progress_text.connect(self.input_line.setPlaceholderText)
-        worker.report_changed.connect(self.signal_report_changed.emit)
+        worker.report_changed.connect(self.write_report)
         self._start_thread(worker, self.on_reply, self.on_error)
 
     def on_stop(self):
@@ -1043,10 +1057,45 @@ class AssistantWindow(QtWidgets.QWidget):
             self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
         self.input_line.setFocus()
 
+    def write_report(self, text: str) -> bool:
+        """The report of R@R written into the object, in the thread of the
+        window; the main window shows it at once, or after RR_RENEW_INTERVAL
+        when it was renewed just before."""
+        if self.rr_object is None:
+            return False
+        self.flag_report_new_item |= self.rr_object[REPORT_NAME] is None
+        flag_written = set_report_text(self.rr_object, text)
+        self.flag_report_pending = True
+        if not self.timer_report.isActive():
+            self.renew_report()
+        return flag_written
+
+    def renew_report(self):
+        flag_new_item = self.flag_report_new_item
+        self.flag_report_pending, self.flag_report_new_item = False, False
+        self.timer_report.start()
+        self.signal_report_changed.emit(flag_new_item)
+
+    def on_report_timer(self):
+        if self.flag_report_pending:
+            self.renew_report()
+
+    def finish_report(self, flag_renew: bool = True):
+        """The end of R@R: the report is shown as it is now (flag_renew
+        False: the whole object is shown again anyway)."""
+        if flag_renew and self.flag_report_pending:
+            self.renew_report()
+        self.timer_report.stop()
+        self.flag_report_pending, self.flag_report_new_item = False, False
+        self.rr_object = None
+
     def on_reply(self, result: dict):
         self.append_history("AI", result["text"])
         if result.get("rock_and_roll"):  # matplotlib makes the figures in the thread of the window
-            add_session_figures(result["rock_and_roll"])
+            d_rock_and_roll = result["rock_and_roll"]
+            d_rock_and_roll["session"].write = self.write_report
+            add_session_figures(d_rock_and_roll)
+        self.finish_report(flag_renew=not result.get("flag_object_changed", False))
         flag_question = bool(result.get("question", False))
         self._ready_for_input(flag_question)
         l_link = []
@@ -1067,6 +1116,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def on_error(self, msg: str):
         self.append_history("Error", msg)
+        self.finish_report()
         self._ready_for_input(self.take_assistant().is_asking())
 
 
@@ -1100,8 +1150,8 @@ class AssistantController(QObject):
             peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
-        # the report grows as R@R works: the tree and the View tab are made again
-        renew = getattr(main_window, "renew_w_object_panel", None)
+        # the report grows as R@R works: the main window shows it again
+        renew = getattr(main_window, "renew_report_view", None)
         if renew is not None:
             self.window.signal_report_changed.connect(renew)
         self.window.set_mode(take_saved_mode(d_setup))
