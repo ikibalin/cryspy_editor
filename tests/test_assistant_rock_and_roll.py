@@ -198,7 +198,7 @@ def test_modes_in_the_window(qapp, monkeypatch):
         # whose automatic request is shown under "R@R:"
         window.combo_mode.setCurrentIndex(window.combo_mode.findData(MODE_RR))
         window.on_mode_chosen(window.combo_mode.currentIndex())
-        assert l_request == [] and [link[0] for link in window.l_link] == ["rr"]
+        assert l_request == [] and window.l_link == [("rr", "Rock and Roll", "")]
         window.on_link(QtCore.QUrl(f"act:{window.link_token}:0"))
         assert l_request == [("", True)]
         assert "R@R:" in window.history_view.toPlainText()

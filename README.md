@@ -203,7 +203,7 @@ assistant works:
 - **Plan**: you give a task, the assistant writes the plan (a recipe) and
   changes nothing; you run it (**Run the plan**), change it in words or save it.
 - **R@R** (Rock-and-Roll): the analysis of the opened file. Choosing it in the
-  list starts nothing: click **Start R@R** in the chat, or type a remark and
+  list starts nothing: click **Rock and Roll** in the chat, or type a remark and
   send it to start with it; nothing has to be approved. The assistant looks at the data
   and the model (powder and single crystal, as far as the actions and recipes
   of CrysPy go), chooses every next step from the results and asks no

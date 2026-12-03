@@ -65,13 +65,13 @@ L_MODES = (
                       "next step by itself"),
     (MODE_PLAN, "Plan", "Plan first: the assistant writes the steps as a recipe and changes nothing; you "
                         "run the plan, change it in words or save it"),
-    (MODE_RR, RR_LABEL, "Rock-and-Roll: the analysis of the opened file, started by the button Start R@R "
+    (MODE_RR, RR_LABEL, "Rock-and-Roll: the analysis of the opened file, started by the button Rock and Roll "
                         "in the chat or by a remark you send. The assistant chooses every step itself on a "
                         "copy of the model, asks nothing and writes the report _report_md of the file "
                         "(shown in its View tab; saved with the file); then the mode is Act again"),
 )
-PLACEHOLDER_RR = "R@R: send a remark to start the analysis with it, or click Start R@R"
-RR_START = "Start R@R"
+PLACEHOLDER_RR = "R@R: send a remark to start the analysis with it, or click Rock and Roll"
+RR_START = "Rock and Roll"  # the button in the chat that starts R@R
 RR_START_TITLE = "R@R analyses the opened file on a copy of the model and writes its report:"
 RR_TAKE = "Take the model of R@R"
 RR_TAKEN = ("The model of the file is now the working copy of R@R, with the report. Save the file to keep it; "
