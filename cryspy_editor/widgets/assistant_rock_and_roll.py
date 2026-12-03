@@ -62,9 +62,12 @@ After every reply:
    requests and the figures itself.
 3. Ask the assistant the next request, or answer its question.
 
-Ask one clear request at a time, as a person types it: in plain words ("What does the file hold?",
-"Calculate the model and diagnose the fit.", "Refine the scale factor.") or a request proposed for
-the file, such as "@summarize_object" or a recipe "@<name>"; both are right.
+Ask one clear request at a time, as a person types it, in plain words ("What does the file hold?",
+"Calculate the model and diagnose the fit.", "Find the propagation vectors.", "Refine the scale
+factor."). A command with '@' is only one of the requests proposed for the file or a recipe of the
+lists below, written exactly so and alone ("@summarize_object", "@magnetic_structure_k"); a
+procedure, a method or an action you read about is asked in plain words, never as '@name', and a
+question never follows a command.
 
 Work as a crystallographer does:
 1. Know the data before the model: ask what every experiment measured (kinds, reflections, fractional
