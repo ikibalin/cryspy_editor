@@ -38,7 +38,7 @@ from cryspy_editor.widgets.assistant_report import (
     take_report_text,
     take_session_figures,
 )
-from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll
+from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll, form_assistant_guide
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -78,13 +78,11 @@ L_MODES = (
                          "assistant, answers its questions, analyses the replies and writes its report "
                          "_report_md of the file (its memory; shown in the View tab, saved with the file). "
                          "The assistant works on the model of the file: History and Undo keep the state "
-                         "before every request. Started by the button Rock and Roll in the chat or by a "
-                         "remark you send; Stop ends it; then the mode is Act again"),
+                         "before every request. Choosing it starts it; words typed in the input line before "
+                         "are given to R@R as a remark. Stop ends it; then the mode is Act again"),
 )
-PLACEHOLDER_RR = f"{MODE_NAME}: send a remark for {RR_LABEL} to start with it, or click Rock and Roll"
+PLACEHOLDER_RR = f"{MODE_NAME}: send a remark for {RR_LABEL} to start it again with it"
 PLACEHOLDER_RR_THINKING = f"{RR_LABEL} analyses the reply... (Stop ends {MODE_NAME})"
-RR_START = MODE_NAME  # the button in the chat that starts Rock and Roll
-RR_START_TITLE = f"{RR_LABEL} takes your place in the chat: it asks the assistant and writes its report:"
 RR_STOPPED = "Stopped by the person."
 RR_END = (f"{MODE_NAME} ended: {{reason}}\nThe report is in report_md (View tab); the History menu has the "
           "state before every request.")
@@ -995,7 +993,7 @@ class AssistantWindow(QtWidgets.QWidget):
     def append_links(self, l_link: list, title: str = ""):
         """Buttons under the last message: l_link = [(kind, label, value)];
         kind "answer" and "request" send value as typed text, "undo" calls
-        undo(), "rr" starts Rock and Roll. The buttons of earlier messages stop working."""
+        undo(). The buttons of earlier messages stop working."""
         self.link_token += 1
         self.l_link = list(l_link)
         ls_html = [f"<a href='act:{self.link_token}:{number}' style='text-decoration: none'>"
@@ -1011,9 +1009,6 @@ class AssistantWindow(QtWidgets.QWidget):
             return
         kind, label, value = self.l_link[link]
         self.l_link = []  # one click per reply
-        if kind == "rr":
-            self.start_rock_and_roll()
-            return
         if kind == "undo":
             if self.undo is not None and self.undo():
                 self.append_history("You", label)
@@ -1045,11 +1040,14 @@ class AssistantWindow(QtWidgets.QWidget):
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
 
     def on_mode_chosen(self, index: int):
-        """The user chose a mode in the list: Rock and Roll offers the button
-        that starts it (it is never started by the choice alone)."""
+        """The user chose a mode in the list: Rock and Roll starts at once,
+        with the words typed in the input line as the remark for R@R (at
+        its end the mode is Act again, so a next request never starts it)."""
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
-        if self.mode() == MODE_RR and not self.is_busy():
-            self.append_links([("rr", RR_START, "")], RR_START_TITLE)
+        if self.mode() == MODE_RR and not self.is_busy() and not self.take_assistant().is_asking():
+            remark = self.input_line.text().strip()
+            self.input_line.clear()
+            self.start_rock_and_roll(remark)
 
     def start_rock_and_roll(self, remark: str = ""):
         """Rock and Roll: R@R (RockAndRoll) takes the place of the person in
@@ -1072,7 +1070,8 @@ class AssistantWindow(QtWidgets.QWidget):
             self.append_history("AI", text)
             self.set_mode(MODE_ACT)
             return
-        self.rock_and_roll = RockAndRoll(assistant.model, take_report_text(cryspy_object), remark=remark)
+        self.rock_and_roll = RockAndRoll(assistant.model, take_report_text(cryspy_object), remark=remark,
+                                         assistant=form_assistant_guide(cryspy_object))
         self.flag_rr_stop = False
         assistant.flag_rock_and_roll = True
         self.run_rock_and_roll_turn(None)

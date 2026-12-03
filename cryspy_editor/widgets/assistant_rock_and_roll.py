@@ -42,6 +42,12 @@ AI Assistant of CrysPy Editor as a person does in its chat. It does what you ask
 refinements, recipes of its CookBook, information about the object and the methods) and replies; its
 replies are your only source of facts. Nobody else answers you.
 
+You know nothing about the file until the assistant tells you, and you never need to: the assistant
+reads the file for you. Missing information is never a reason to stop, it is the next request: ask
+the assistant what the file holds, what the fit shows, which recipe fits, what a parameter means.
+
+{assistant}
+
 After every reply:
 1. Analyse it: what it shows about the data and the model, what is uncertain, what to check next.
 2. Keep your report: it is your memory between the requests and the sessions, and the person reads
@@ -64,7 +70,16 @@ Respond with a JSON object only:
  "stop": "<why you stop; only when you stop>"}}
 Write the analysis, the report and the requests in {language}."""
 
-RR_START = "A new session of {mode} starts. Give your first request to the AI Assistant."
+RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant (for example "
+            "one of the requests proposed for this file).")
+RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
+                       "assistant: what you do not know about the file is your first request. Give it now.")
+# what the person sees of the assistant before the first request (form_assistant_guide)
+RR_ASSISTANT = """What the AI Assistant can do, as the person sees it in the chat:
+- It reads the opened file and CrysPy: it describes the data blocks and the experiments, calculates the
+  model, diagnoses the fit, lists, sets and refines parameters, shows items, adds atoms and items, and
+  answers questions about the methods (help of CrysPy, knowledge base, documents of the person).
+- '@<recipe>' runs a recipe of its CookBook step by step; 'What can you do?' lists all its actions."""
 RR_LONG_MEMORY = ("Your report is longer than {n} characters, only its end is shown: rewrite it shorter "
                   "(key \"report\"), keeping the results and the conclusions.")
 RR_QUESTION = ("The AI Assistant asks you a question and waits for the answer: give the answer in "
@@ -78,6 +93,26 @@ def take_json_object(text: str) -> Optional[dict]:
     return take(text)
 
 
+
+def form_assistant_guide(cryspy_object) -> str:
+    """What R@R knows of the assistant before its first request, as the
+    person sees it in the chat: what the assistant does, the requests
+    proposed for this file (the buttons of an empty chat) and the recipes
+    of the CookBook (the start of the answer to 'What can you do?')."""
+    from cryspy_editor.widgets.assistant_commands import take_recipes
+    from cryspy_editor.widgets.assistant_tools import suggest_requests
+    ls_out = [RR_ASSISTANT]
+    l_request = suggest_requests(cryspy_object)
+    if l_request:
+        ls_out.append("Requests proposed for this file:\n" + "\n".join(
+            f"- {request}" if request == label else f"- {request} ({label})" for label, request in l_request))
+    l_recipe = take_recipes()
+    if l_recipe:
+        ls_out.append("Recipes of the CookBook:\n" + "\n".join(
+            f"- @{recipe.name}: {recipe.title}" + (f" [for: {', '.join(recipe.kinds)}]" if recipe.kinds else "")
+            for recipe in l_recipe))
+    return "\n\n".join(ls_out)
+
 class RockAndRoll:
     """One session of R@R: its report and its requests.
 
@@ -85,8 +120,10 @@ class RockAndRoll:
     the report found in the file; remark: words of the person given to R@R
     for the whole session."""
 
-    def __init__(self, model, report_text: str = "", remark: str = "", max_requests: int = RR_MAX_REQUESTS):
+    def __init__(self, model, report_text: str = "", remark: str = "", max_requests: int = RR_MAX_REQUESTS,
+                 assistant: str = RR_ASSISTANT):
         self.model = model
+        self.assistant = assistant  # what R@R knows of the assistant (form_assistant_guide)
         self.analysis, self.figures, self.log = split_report(report_text)
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
@@ -127,7 +164,7 @@ class RockAndRoll:
                 s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
                 ls_out.append(f"{RR_QUESTION}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
-        return [{"role": "system", "content": RR_PROMPT.format(language=self.language)},
+        return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant)},
                 {"role": "user", "content": "\n\n".join(ls_out)}]
 
     def chat(self, messages: list) -> str:
@@ -147,7 +184,11 @@ class RockAndRoll:
         to stop (then "request" is None), "analysis": its analysis}."""
         if self.n_request >= self.max_requests:
             return {"request": None, "stop": RR_LIMIT.format(n=self.max_requests), "analysis": ""}
-        d_turn = take_json_object(self.chat(self.form_messages(reply))) or {}
+        messages = self.form_messages(reply)
+        d_turn = take_json_object(self.chat(messages)) or {}
+        if self.n_request == 0 and str(d_turn.get("stop") or "").strip():  # once: ask the assistant first
+            messages.append({"role": "user", "content": RR_NO_STOP_AT_START})
+            d_turn = take_json_object(self.chat(messages)) or {}
         report = str(d_turn.get("report") or "").strip()
         if report:
             self.analysis = split_report(report)[0]  # the parts of the program stay its own

@@ -17,11 +17,14 @@ from cryspy_editor.widgets.assistant_report import (
     take_report_text,
 )
 from cryspy_editor.widgets.assistant_rock_and_roll import (
+    RR_ASSISTANT,
     RR_LIMIT,
     RR_LONG_MEMORY,
     RR_NO_REQUEST,
+    RR_NO_STOP_AT_START,
     RR_QUESTION,
     RockAndRoll,
+    form_assistant_guide,
 )
 
 from test_assistant import RCIF, make_assistant, make_model, reply
@@ -60,6 +63,35 @@ def test_first_request_and_the_report_as_memory():
     prompt = messages[1]["content"]
     assert "first analysis of this file" in prompt and "first request" in prompt
     assert "Remark of the person for this session: look at the background too" in prompt
+
+
+def test_rock_and_roll_knows_the_assistant_as_a_person_does():
+    obj = cryspy.load_file(F_POWDER)
+    guide = form_assistant_guide(obj)
+    assert guide.startswith(RR_ASSISTANT) and "What can you do?" in guide
+    assert "Requests proposed for this file:" in guide and "@summarize_object" in guide
+    assert "@refine_powder: Rietveld refinement of a powder pattern" in guide  # a recipe of the CookBook
+    model = make_model([turn("Summarize the data.")])
+    RockAndRoll(model, assistant=guide).next_turn(None)
+    prompt = model.llm.l_messages[0][0]["content"]
+    assert guide in prompt and "Missing information is never a reason to stop" in prompt
+
+
+def test_no_stop_before_the_first_request():
+    """The model wanted to 'verify the file first': it is told to ask the assistant."""
+    model = make_model([turn(stop="Need to verify file contents before calculating."),
+                        turn("What does the file hold?")])
+    rock_and_roll = RockAndRoll(model)
+    assert rock_and_roll.next_turn(None)["request"] == "What does the file hold?"
+    assert model.llm.l_messages[1][-1]["content"] == RR_NO_STOP_AT_START
+    # asked once: a second stop is taken
+    model = make_model([turn(stop="No data."), turn(stop="No data at all.")])
+    assert RockAndRoll(model).next_turn(None)["stop"] == "No data at all."
+    # after the first request it may stop at once
+    model = make_model([turn("Hi"), turn(stop="Done.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    assert rock_and_roll.next_turn({"text": "Hello"})["stop"] == "Done." and len(model.llm.l_messages) == 2
 
 
 def test_reply_of_the_assistant_is_analysed_and_logged():
@@ -237,7 +269,7 @@ def test_without_model_or_file(chat):
 
 
 def test_modes_in_the_window(qapp, monkeypatch):
-    from PyQt5 import QtCore, QtWidgets
+    from PyQt5 import QtWidgets
 
     from cryspy_editor.widgets.ui_assistant import (
         MODE_ACT,
@@ -257,16 +289,18 @@ def test_modes_in_the_window(qapp, monkeypatch):
         assert window.mode() == MODE_PLAN
         l_label = [window.combo_mode.itemText(i) for i in range(window.combo_mode.count())]
         assert l_label == ["Act", "Plan", "Rock and Roll"]
-        # choosing Rock and Roll starts nothing: it offers the button that starts it
+        # choosing Rock and Roll starts it at once
         window.combo_mode.setCurrentIndex(window.combo_mode.findData(MODE_RR))
         window.on_mode_chosen(window.combo_mode.currentIndex())
-        assert l_start == [] and window.l_link == [("rr", "Rock and Roll", "")]
-        window.on_link(QtCore.QUrl(f"act:{window.link_token}:0"))
         assert l_start == [""]
-        # words typed by the person start it with their remark
+        # words typed before are the remark for R@R
         window.input_line.setText("look at the background too")
+        window.on_mode_chosen(window.combo_mode.currentIndex())
+        assert l_start[-1] == "look at the background too" and window.input_line.text() == ""
+        # words sent in this mode start it again with them
+        window.input_line.setText("and the zero shift")
         window.on_send()
-        assert l_start[-1] == "look at the background too" and l_request == []
+        assert l_start[-1] == "and the zero shift" and l_request == []
         controller.save_window_state()
         assert d_setup["assistant_mode"] == MODE_RR and "assistant_plan_mode" not in d_setup
         window.set_mode(MODE_ACT)

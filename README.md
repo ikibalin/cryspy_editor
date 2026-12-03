@@ -203,9 +203,11 @@ the assistant works:
 - **Plan**: you give a task, the assistant writes the plan (a recipe) and
   changes nothing; you run it (**Run the plan**), change it in words or save it.
 - **Rock and Roll** (R@R in the chat): a second agent, R@R, takes your place
-  in the chat. Choosing the mode starts nothing: click **Rock and Roll** in the
-  chat, or type a remark for R@R and send it. R@R sends requests to the
-  ordinary assistant as you would, under "R@R:", answers its questions and its
+  in the chat. Choosing the mode starts it at once; words typed in the input
+  line before are given to R@R as a remark. R@R knows the assistant as you do
+  (what it does, the requests proposed for the file, the recipes of the
+  CookBook) and learns everything about the file from it. R@R sends requests
+  to the ordinary assistant as you would, under "R@R:", answers its questions and its
   requests to approve an action, reads every reply, analyses it and decides
   the next request. The assistant works on the model of the file, as for you:
   the History menu keeps the state before every request, and Undo works as
