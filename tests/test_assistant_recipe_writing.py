@@ -66,6 +66,7 @@ def test_recipe_is_written_with_questions_in_the_middle(recipe_folder):
     assert result["question"] is True  # the second question of the model
     # the actions of this answer only, not those of the replies before
     assert [action for action, _, _ in result["actions"]] == ["ask_user", "check_recipe_text", "ask_user"]
+    assert result["text_all"].startswith("Step 1:") and "get_recipe_guide" not in result["text_all"]
     assert "Q1: Save the recipe scale_then_positions?" in result["text"]
     l_messages = assistant.model.llm.l_messages
     assert "-> atomic positions" in l_messages[2][-1]["content"]

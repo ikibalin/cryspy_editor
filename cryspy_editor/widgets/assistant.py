@@ -1058,17 +1058,18 @@ class Assistant:
         n_done_before = len(agent.state["l_step"]) - 1
         out = agent.resume(result, flag_changed=self.flag_dialog_changed, on_action=on_action,
                            should_stop=lambda: self.flag_stop, on_step=on_step)
-        reply = self.form_agent_reply(agent, answer, out, on_step)
-        reply["actions"] = reply["actions"][n_done_before:]
+        reply = self.form_agent_reply(agent, answer, out, on_step, n_first_step=n_done_before)
         if on_step is None:
             reply["text"] = f"{message}\n\n{reply['text']}"
         return reply
 
     def form_agent_reply(self, agent: Agent, question: str, out: dict,
-                         on_step: Optional[Callable] = None) -> dict:
+                         on_step: Optional[Callable] = None, n_first_step: int = 0) -> dict:
         """The reply of the agent loop (Agent.run or resume); a loop that
-        asks the user waits in self.agent for the answers."""
-        l_action = [(action, arguments, result) for _, action, arguments, result in out["steps"]]
+        asks the user waits in self.agent for the answers. n_first_step:
+        the steps before it were given in the replies before (resume)."""
+        l_step = out["steps"][n_first_step:]
+        l_action = [(action, arguments, result) for _, action, arguments, result in l_step]
         answer = out["answer"]
         flag_plan = False
         if out["dialog"] is not None:
@@ -1084,14 +1085,17 @@ class Assistant:
             ls_out.append(f"{out['stopped']} The results above are those of the actions done.")
         if answer:
             ls_out.append(answer)
-        s_steps = form_steps_text(out["steps"]) if out["steps"] else ""
+        s_steps = form_steps_text(l_step) if l_step else ""
         text_all = "\n\n".join([s_steps] + ls_out if s_steps else ls_out) or "No answer: try to ask in other words."
         self._remember(question, text_all)
         text = text_all
         if self.agent is not None:  # the questions of the dialog are the reply
             text = self.dialog.start() if on_step is not None else text_all
         elif on_step is not None:  # the steps are shown already
-            text = "\n\n".join(ls_out) or ("Done." if out["steps"] else text_all)
+            text = "\n\n".join(ls_out) or ("Done." if l_step else text_all)
         l_option = [] if self.is_asking() or flag_plan else take_answer_options(answer)
-        return {"text": text, "actions": l_action, "flag_object_changed": out["flag_object_changed"],
+        # text_all: with the results of the steps, for a reader that did not
+        # see them shown one by one (R@R)
+        return {"text": text, "text_all": text_all, "actions": l_action,
+                "flag_object_changed": out["flag_object_changed"],
                 "question": self.is_asking(), "plan": flag_plan, "options": l_option}
