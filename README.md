@@ -202,16 +202,17 @@ assistant works:
   go on to the next step by itself.
 - **Plan**: you give a task, the assistant writes the plan (a recipe) and
   changes nothing; you run it (**Run the plan**), change it in words or save it.
-- **R@R** (Rock-and-Roll): choosing it starts the analysis of the opened file
-  at once; nothing has to be typed or approved. The assistant looks at the data
+- **R@R** (Rock-and-Roll): the analysis of the opened file. Choosing it in the
+  list starts nothing: click **Start R@R** in the chat, or type a remark and
+  send it to start with it; nothing has to be approved. The assistant looks at the data
   and the model (powder and single crystal, as far as the actions and recipes
   of CrysPy go), chooses every next step from the results and asks no
   questions. It works on a copy of the model: the model of the file is never
   replaced (the History menu and Undo work as usual). It stops when the
   analysis is done, when data or actions are missing, or when no further step
   is justified, and says why. Its automatic request is shown in the chat
-  under "R@R:"; words you type in this mode start it again with your remark.
-  Choosing R@R again starts a new session.
+  under "R@R:". After a session the mode is **Act** again, so the next request
+  is an ordinary one; choose R@R again for a new session.
 
 R@R keeps one growing report per file in the item `_report_md` of the rcif
 file (Markdown; select `report_md` in the tree and open its **View** tab).

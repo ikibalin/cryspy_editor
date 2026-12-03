@@ -181,7 +181,7 @@ def test_figures_of_the_calculated_copy_stay_in_the_saved_file(qapp, load, tmp_p
 
 
 def test_modes_in_the_window(qapp, monkeypatch):
-    from PyQt5 import QtWidgets
+    from PyQt5 import QtCore, QtWidgets
 
     from cryspy_editor.widgets.ui_assistant import MODE_ACT, MODE_PLAN, MODE_RR, AssistantController
     main_window = QtWidgets.QMainWindow()
@@ -194,9 +194,12 @@ def test_modes_in_the_window(qapp, monkeypatch):
     try:
         assert window.mode() == MODE_PLAN
         assert [window.combo_mode.itemText(i) for i in range(window.combo_mode.count())] == ["Act", "Plan", "R@R"]
-        # choosing R@R starts the analysis; its automatic request is shown under "R@R:"
+        # choosing R@R starts nothing: it offers the button that starts the analysis,
+        # whose automatic request is shown under "R@R:"
         window.combo_mode.setCurrentIndex(window.combo_mode.findData(MODE_RR))
         window.on_mode_chosen(window.combo_mode.currentIndex())
+        assert l_request == [] and [link[0] for link in window.l_link] == ["rr"]
+        window.on_link(QtCore.QUrl(f"act:{window.link_token}:0"))
         assert l_request == [("", True)]
         assert "R@R:" in window.history_view.toPlainText()
         assert "You:" not in window.history_view.toPlainText()
@@ -208,7 +211,10 @@ def test_modes_in_the_window(qapp, monkeypatch):
         # R@R is not taken again at the next start; Act and Plan are
         controller.save_window_state()
         assert d_setup["assistant_mode"] == MODE_RR and "assistant_plan_mode" not in d_setup
-        window.set_mode(MODE_ACT)
+        # after the analysis the mode is Act: the next request does not start R@R
+        window.rr_object = cryspy.str_to_globaln(RCIF)
+        window.on_reply({"text": "The analysis is done.", "flag_object_changed": False, "question": False})
+        assert window.mode() == MODE_ACT
         window.input_line.setText("calculate")
         window.on_send()
         assert l_request[-1] == ("calculate", False)

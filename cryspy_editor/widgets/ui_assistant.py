@@ -65,11 +65,14 @@ L_MODES = (
                       "next step by itself"),
     (MODE_PLAN, "Plan", "Plan first: the assistant writes the steps as a recipe and changes nothing; you "
                         "run the plan, change it in words or save it"),
-    (MODE_RR, RR_LABEL, "Rock-and-Roll: choosing it starts the analysis of the opened file. The assistant "
-                        "chooses every step itself on a copy of the model, asks nothing and writes the "
-                        "report _report_md of the file (shown in its View tab; saved with the file)"),
+    (MODE_RR, RR_LABEL, "Rock-and-Roll: the analysis of the opened file, started by the button Start R@R "
+                        "in the chat or by a remark you send. The assistant chooses every step itself on a "
+                        "copy of the model, asks nothing and writes the report _report_md of the file "
+                        "(shown in its View tab; saved with the file); then the mode is Act again"),
 )
-PLACEHOLDER_RR = "R@R: the assistant analyses the file; write a remark to start it again with it"
+PLACEHOLDER_RR = "R@R: send a remark to start the analysis with it, or click Start R@R"
+RR_START = "Start R@R"
+RR_START_TITLE = "R@R analyses the opened file on a copy of the model and writes its report:"
 # (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
 L_APPROVE_CLASSES = (
     ("read", "reading", "Actions that only show information (list, show, describe, help)"),
@@ -944,7 +947,7 @@ class AssistantWindow(QtWidgets.QWidget):
     def append_links(self, l_link: list, title: str = ""):
         """Buttons under the last message: l_link = [(kind, label, value)];
         kind "answer" and "request" send value as typed text, "undo" calls
-        undo(). The buttons of earlier messages stop working."""
+        undo(), "rr" starts R@R. The buttons of earlier messages stop working."""
         self.link_token += 1
         self.l_link = list(l_link)
         ls_html = [f"<a href='act:{self.link_token}:{number}' style='text-decoration: none'>"
@@ -960,6 +963,9 @@ class AssistantWindow(QtWidgets.QWidget):
             return
         kind, label, value = self.l_link[link]
         self.l_link = []  # one click per reply
+        if kind == "rr":
+            self.start_rock_and_roll()
+            return
         if kind == "undo":
             if self.undo is not None and self.undo():
                 self.append_history("You", label)
@@ -991,10 +997,11 @@ class AssistantWindow(QtWidgets.QWidget):
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
 
     def on_mode_chosen(self, index: int):
-        """The user chose a mode in the list: R@R starts the analysis."""
+        """The user chose a mode in the list: R@R offers the button that
+        starts the analysis (it is never started by the choice alone)."""
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
-        if self.mode() == MODE_RR:
-            self.start_rock_and_roll()
+        if self.mode() == MODE_RR and not self.is_busy():
+            self.append_links([("rr", RR_START, "")], RR_START_TITLE)
 
     def start_rock_and_roll(self, remark: str = ""):
         """The analysis of the opened file in the mode R@R; its automatic
@@ -1082,7 +1089,10 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def finish_report(self, flag_renew: bool = True):
         """The end of R@R: the report is shown as it is now (flag_renew
-        False: the whole object is shown again anyway)."""
+        False: the whole object is shown again anyway); the mode is Act
+        again, so that the next request does not start R@R."""
+        if self.rr_object is not None:
+            self.set_mode(MODE_ACT)
         if flag_renew and self.flag_report_pending:
             self.renew_report()
         self.timer_report.stop()
