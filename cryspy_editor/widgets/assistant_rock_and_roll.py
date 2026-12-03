@@ -57,11 +57,23 @@ After every reply:
 
 Ask one clear request at a time, as a person types it: in plain words ("What does the file hold?",
 "Calculate the model and diagnose the fit.", "Refine the scale factor.") or a request proposed for
-the file, such as "@summarize_object" or a recipe "@<name>"; both are right. Look at the
-object first, calculate it, judge the fit, then follow a recipe for the experiments or the steps
-the results justify. When the assistant asks a question or asks to approve an action, answer it.
-Never invent numbers and never claim what the replies do not show. Stop when the analysis is done,
-when data or actions are missing for the next step, or when no further step is justified.
+the file, such as "@summarize_object" or a recipe "@<name>"; both are right.
+
+Work as a crystallographer does:
+1. Know the data before the model: ask what every experiment measured (kinds, reflections, fractional
+   indices of satellites, temperature, field) and which crystal (phase) describes it.
+2. Calculate the model and diagnose the fit of every experiment separately. An experiment the
+   model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
+   structure) cannot be refined: find and add what the model lacks before refining anything there.
+3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
+   experiment; a step that changes nothing is undone and not repeated.
+A recipe runs many steps on all the experiments it is for: use it only when its goal is yours and
+the model can describe these experiments; otherwise ask for the single steps.
+When a reply does not answer your request, do not repeat it: name the action ("Calculate the model.",
+"Diagnose the fit.") or ask in other words. When the assistant asks a question or asks to approve
+an action, answer it. Never invent numbers and never claim what the replies do not show. Stop when
+the analysis is done, when data or actions are missing for the next step, or when no further step
+is justified.
 
 Respond with one JSON object only, in one of two forms. To go on (almost always):
 {{"analysis": "<what the last reply shows, a few sentences>",
@@ -72,8 +84,8 @@ To end the analysis, "stop" instead of "request" (then nothing is asked):
 Add "report": "<the whole new report>" only when you rewrite your report.
 Write the analysis, the report and the requests in {language}."""
 
-RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant (for example "
-            "one of the requests proposed for this file).")
+RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant: with an empty "
+            "report, learn first what the experiments of the file measured and what the model holds.")
 RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
                        "assistant: what you do not know about the file is your first request. Give it now.")
 # what the person sees of the assistant before the first request (form_assistant_guide)
