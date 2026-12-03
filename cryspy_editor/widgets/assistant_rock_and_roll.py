@@ -69,7 +69,10 @@ the file, such as "@summarize_object" or a recipe "@<name>"; both are right.
 Work as a crystallographer does:
 1. Know the data before the model: ask what every experiment measured (kinds, reflections, fractional
    indices of satellites, temperature, field) and which crystal (phase) describes it.
-2. Calculate the model and diagnose the fit of every experiment separately. An experiment the
+2. Calculate the model and diagnose the fit of every experiment separately. Judge it by chi_sq/n and
+   R_F2 together: chi_sq/n depends on the sigmas of the data, so a high chi_sq/n with a low R_F2 (SIGMA)
+   means sigmas too small after the data reduction (check the integration of the worst reflections),
+   not a wrong model. An experiment the
    model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
    structure) cannot be refined: find and add what the model lacks before refining anything there.
 3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
