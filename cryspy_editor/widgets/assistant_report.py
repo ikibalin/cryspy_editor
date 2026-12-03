@@ -9,7 +9,9 @@ the model. The View tab of CrysPy Editor shows the report as html.
 
 The labels of the report are in the language of the report found in the
 file (one short call of the model translates them); a new report is in
-English. The old text of the report is never changed.
+English. The old text of the report is never changed, except its images:
+when a session adds figures, those of the earlier sessions are replaced
+by their titles, so the file keeps the images of the last one only.
 """
 import base64
 import inspect
@@ -58,7 +60,8 @@ N_MAX_REPORT_CONTEXT = 8000
 STEPS_LEFT_OUT = "*({n} steps of this session are left out here.)*"
 CONTEXT_CUT = "*(The start of the report is left out here.)*"
 
-FIGURE_DPI = 72  # small images: they are kept inside the rcif file
+FIGURE_DPI = 72  # small images: they are kept inside the rcif file (20-60 kB each in base64)
+FIGURE_DROPPED = r"*[\1]*"  # an image of an earlier session: its title only
 N_MAX_FIGURES = 4
 EXPERIMENT_CLASSES = ("Pd", "Pd2d", "TOF", "Diffrn")  # data blocks of the experiments (cryspy)
 # actions after which the working copy has calculated data worth a figure
@@ -262,9 +265,17 @@ class SessionReport:
         return self.write(self.form_text())
 
     def add_figures(self, figures: str) -> bool:
-        """The images of the figures made at the end of the session."""
+        """The images of the figures made at the end of the session; the
+        images of the earlier sessions are replaced by their titles (the
+        rcif file keeps the images of the last session only)."""
         self.figures = figures
+        self.text_before = drop_images(self.text_before)
         return self.write(self.form_text())
+
+
+def drop_images(text: str) -> str:
+    """Markdown images with data in the text replaced by their titles."""
+    return RE_DATA_IMAGE.sub(FIGURE_DROPPED, text)
 
 
 def form_figure_image(fig, alt: str) -> str:

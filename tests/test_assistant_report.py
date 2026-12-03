@@ -83,3 +83,22 @@ def test_view_shows_images_of_the_report(qapp):
     assert label.sizeHint().width() >= 40 and label.sizeHint().height() >= 30
     label.setText(cryspy.md_to_html("![fit](data:image/png;base64,AAAA)"))  # not an image
     assert label.sizeHint().width() < 40
+
+
+def test_file_keeps_the_images_of_the_last_session_only():
+    l_text = [""]
+
+    def write(text: str) -> bool:
+        l_text[0] = text
+        return True
+    for i_session in range(3):
+        session = SessionReport(l_text[0], LABELS, write)
+        session.finish(f"Conclusion {i_session}.", "stop")
+        session.add_figures(f"### Figures\n\n![pnd {i_session}: fit](data:image/png;base64,AAAA{i_session})")
+    report = l_text[0]
+    assert report.count("](data:image/png;base64,") == 1 and "AAAA2" in report
+    assert "*[pnd 0: fit]*" in report and "*[pnd 1: fit]*" in report
+    # a session without figures keeps the images of the one before
+    session = SessionReport(report, LABELS, write)
+    session.finish("No calculation.", "stop")
+    assert "AAAA2" in l_text[0]
