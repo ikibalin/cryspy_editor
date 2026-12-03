@@ -571,3 +571,16 @@ def test_request_goes_on_when_the_method_hints_fail(monkeypatch):
     assistant = make_assistant([reply(answer="One data block.")])
     obj = cryspy.str_to_globaln(RCIF)
     assert assistant.ask("what is loaded?", obj)["text"] == "One data block."
+
+
+def test_unknown_command_is_asked_as_words():
+    """R@R typed '@find_propagation_vectors' (a procedure, not an action) and
+    other names; they gave no action. With a model the name is asked as a
+    request in words, so the model finds the procedure or the method."""
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant = make_assistant([reply(answer="The propagation vectors are found by run_procedure.")])
+    result = assistant.ask("@find_propagation_vectors", obj)
+    assert result["text"].startswith("'@find_propagation_vectors' is neither a recipe nor an action")
+    assert result["text"].endswith("The propagation vectors are found by run_procedure.")
+    assert "find propagation vectors" in assistant.model.llm.l_messages[0][-1]["content"]
+    assert Assistant(None).ask("@find_propagation_vectors", obj)["text"].startswith("Error: ")

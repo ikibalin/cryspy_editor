@@ -642,6 +642,7 @@ class LocalModel:
         return answer
 
 
+NOT_A_COMMAND = "'@{name}' is neither a recipe nor an action: it is asked as a request in words."
 STEPS_NOT_DONE = "Steps of the recipe {recipe} not done: {steps}."
 STEPS_NOT_DONE_WHEN = "Steps of the recipe {recipe} not done, needed when their 'When' holds: {steps}."
 
@@ -937,6 +938,11 @@ class Assistant:
                                              on_action, on_step)
             return self.run_recipe_without_model(name, question, cryspy_object, on_step)
         if name not in D_TOOLS:
+            if self.model is not None:
+                # a name that is no command (a procedure, a method, words joined by '_'):
+                # the model finds the action by its words, as for a request in words
+                reply = self.ask(f"{name.replace('_', ' ')} {text}".strip(), cryspy_object, on_action, on_step)
+                return dict(reply, text=f"{NOT_A_COMMAND.format(name=name)}\n\n{reply['text']}")
             text = (f"Error: '@{name}' is neither a recipe nor an action. Type @ to see the names, "
                     "or ask 'what can you do?'.")
             return {"text": text, "actions": [], "flag_object_changed": False, "question": False}
