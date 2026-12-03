@@ -29,6 +29,8 @@ RE_SESSION = re.compile(r"^##\s+R@R\s+(\d+)\b", re.MULTILINE)
 RE_DATA_IMAGE = re.compile(r"!\[([^\]]*)\]\(data:[^)]*\)")
 RE_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 RE_HEADING = re.compile(r"^(#{1,6})(?=\s)", re.MULTILINE)
+# "### Step 3: `action {...}`" in any language of the labels (SessionReport.add_step)
+RE_STEP_HEADING = re.compile(r"^###\s.*\d+:\s`")
 
 # the words of the report written by the program; a report in another
 # language gets them translated by the model (take_report_labels)
@@ -50,6 +52,11 @@ LABELS = {
 N_MAX_RESULT_LINES = 15  # lines of the result of an action in the report
 N_MAX_RESULT = 1500  # characters of the result of an action in the report
 N_MAX_SAMPLE = 1500  # characters of the report read to find its language
+# characters of the report given to the model: the earlier sessions without
+# their steps, the last one in full; a local model has a small context
+N_MAX_REPORT_CONTEXT = 8000
+STEPS_LEFT_OUT = "*({n} steps of this session are left out here.)*"
+CONTEXT_CUT = "*(The start of the report is left out here.)*"
 
 FIGURE_DPI = 72  # small images: they are kept inside the rcif file
 N_MAX_FIGURES = 4
@@ -140,10 +147,48 @@ def take_report_labels(model, text: str) -> tuple:
     return labels, language
 
 
-def form_report_context(text: str) -> str:
-    """The report of the earlier sessions for the model, without the data
-    of its images; "" for no report."""
-    return RE_DATA_IMAGE.sub(r"![\1](image)", text).strip()
+def drop_steps(text: str) -> str:
+    """The section of a session without its steps (heading, reason and
+    result of every action): what stays is the remark, the conclusion and
+    the reason of the stop."""
+    ls_out, n_step = [], 0
+    flag_step, flag_code = False, False
+    for line in text.split("\n"):
+        if flag_step and line.startswith("```"):
+            flag_code = not flag_code
+        if flag_code:
+            continue
+        if RE_STEP_HEADING.match(line):
+            flag_step, n_step = True, n_step + 1
+            continue
+        if flag_step and line.startswith(("## ", "### ")):
+            flag_step = False
+            ls_out.extend([STEPS_LEFT_OUT.format(n=n_step), ""])
+        if not flag_step:
+            ls_out.append(line)
+    if flag_step:
+        ls_out.extend(["", STEPS_LEFT_OUT.format(n=n_step)])
+    return "\n".join(ls_out)
+
+
+def form_report_context(text: str, n_max: int = N_MAX_REPORT_CONTEXT) -> str:
+    """The report for the model, without the data of its images; "" for no
+    report. The earlier sessions are given without their steps, the last
+    one in full; when it is still longer than n_max characters, the last
+    session loses its steps too, and then the start of the report."""
+    text = RE_DATA_IMAGE.sub(r"![\1](image)", text).strip()
+    l_start = [match.start() for match in RE_SESSION.finditer(text)]
+    if not l_start:
+        l_part = [text]
+    else:
+        l_part = [text[:l_start[0]]] + [text[start:stop] for start, stop in zip(l_start, l_start[1:] + [len(text)])]
+        l_part = [l_part[0]] + [drop_steps(part) for part in l_part[1:-1]] + [l_part[-1]]
+    context = "".join(l_part).strip()
+    if len(context) > n_max and len(l_part) > 1:
+        context = "".join(l_part[:-1] + [drop_steps(l_part[-1])]).strip()
+    if len(context) > n_max:
+        context = f"{CONTEXT_CUT}\n\n{context[len(context) - n_max:]}"
+    return context
 
 
 def demote_headings(text: str, n_level: int = 2) -> str:
