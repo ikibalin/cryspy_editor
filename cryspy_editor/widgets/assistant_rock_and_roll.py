@@ -105,6 +105,10 @@ RR_QUESTION = ("The AI Assistant asks you this question in the middle of its wor
                "before is answered again.")
 RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assistant: it is still working on "
                   "your request. Answer the question itself in \"request\" (or \"cancel\" to stop that work).")
+RR_REPEATED = ("You sent this request before in this session and the reply is above: do not send it "
+               "again. Use what the replies gave, ask for something else (another action, another "
+               "experiment) or stop.")
+N_MAX_REPEATED = 5  # the last requests of R@R compared with a new one
 RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
 RR_LIMIT = f"The limit of {{n}} requests of {RR_LABEL} in one session is reached."
 
@@ -153,6 +157,7 @@ class RockAndRoll:
         self.n_request = 0
         self.request = ""
         self.task = ""  # the request the assistant works on; the answers to its questions go on with it
+        self.l_task = []  # the requests of this session (not the answers), the last ones compared with a new one
         self.flag_question = False
         self.flag_calculated = False
 
@@ -178,9 +183,12 @@ class RockAndRoll:
         if reply is None:
             ls_out.append(RR_START.format(mode=MODE_NAME))
         else:
-            s_reply = str(reply.get("text", "")).strip()
+            # with the results of the steps (the chat shows them one by one);
+            # the start and the end (the answer, the question) of a long reply
+            s_reply = str(reply.get("text_all") or reply.get("text", "")).strip()
             if len(s_reply) > N_MAX_REPLY:
-                s_reply = s_reply[:N_MAX_REPLY] + "\n..."
+                n_start = N_MAX_REPLY // 3
+                s_reply = f"{s_reply[:n_start]}\n...\n{s_reply[n_start - N_MAX_REPLY:]}"
             ls_out.append(f"Your request: {self.request}\n\nReply of the AI Assistant:\n{s_reply}")
             if reply.get("question"):
                 l_option = reply.get("answer_options") or []
@@ -216,6 +224,9 @@ class RockAndRoll:
         elif self.flag_question and str(d_turn.get("request") or "").strip().startswith("@"):  # once
             messages.append({"role": "user", "content": RR_ANSWER_ONLY})
             d_turn = take_json_object(self.chat(messages)) or {}
+        elif not self.flag_question and self.is_repeated(str(d_turn.get("request") or "")):  # once
+            messages.append({"role": "user", "content": RR_REPEATED})
+            d_turn = take_json_object(self.chat(messages)) or {}
         report = str(d_turn.get("report") or "").strip()
         if report:
             self.analysis = split_report(report)[0]  # the parts of the program stay its own
@@ -233,7 +244,13 @@ class RockAndRoll:
         self.request = request
         if not self.flag_question:
             self.task = request
+            self.l_task.append(request)
         return {"request": request, "stop": None, "analysis": analysis}
+
+    def is_repeated(self, request: str) -> bool:
+        """The same request (up to case and spaces) as one of the last ones."""
+        key = " ".join(request.lower().split())
+        return key != "" and key in (" ".join(task.lower().split()) for task in self.l_task[-N_MAX_REPEATED:])
 
     def add_reply(self, reply: dict):
         """The log line of the last request, from the actions in the reply

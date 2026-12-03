@@ -24,6 +24,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_NO_STOP_AT_START,
     RR_ANSWER_ONLY,
     RR_QUESTION,
+    RR_REPEATED,
     RockAndRoll,
     form_assistant_guide,
 )
@@ -164,6 +165,21 @@ def test_a_command_is_not_an_answer_to_a_question():
     assert 'your request "@magnetic_structure_k"' in model.llm.l_messages[3][1]["content"]
     assert rock_and_roll.next_turn({"text": "Done."})["request"] == "Calculate the model."
     assert rock_and_roll.task == "Calculate the model."
+
+
+def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
+    """The chat shows the steps one by one and the reply was 'Done.': R@R
+    gets the reply with the results of the steps (text_all), the end of a
+    long one too; a request sent before is not sent again."""
+    model = make_model([turn("@summarize_object"), turn("@summarize_object"), turn("What is the temperature?")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    s_steps = "[summarize_object] setup: temperature 1.8" + " x" * 3000 + " the end of the steps"
+    d_turn = rock_and_roll.next_turn({"text": "Done.", "text_all": s_steps})
+    prompt = model.llm.l_messages[1][1]["content"]
+    assert "[summarize_object] setup: temperature 1.8" in prompt and "the end of the steps" in prompt
+    assert RR_REPEATED in model.llm.l_messages[2][-1]["content"]
+    assert d_turn["request"] == "What is the temperature?"
 
 
 def test_stop_without_a_request_after_the_limit_and_a_long_memory():
