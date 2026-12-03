@@ -42,6 +42,7 @@ from cryspy_editor.widgets.assistant_tools import (
     form_object_recipes_text,
     form_recipes_text,
     form_tools_text,
+    forget_answers,
     is_answer_tool,
     MAX_OPTIONS,
     is_request_tool,
@@ -648,6 +649,7 @@ class Assistant:
     def __init__(self, model):
         self.model = model
         self.history: List[Dict[str, str]] = []
+        forget_answers()  # the answers to the proposed values are of one chat
         self.dialog: Optional[Dialog] = None  # questions of an action to the user
         self.flag_dialog_changed = False  # the action of the dialog changes the CrysPy object
         self.flag_stop = False  # set from the window (request_stop): the agent loop stops
@@ -670,6 +672,7 @@ class Assistant:
 
     def clear_history(self):
         self.history = []
+        forget_answers()  # a new chat asks the proposed values again
         self.dialog = None
         self.agent = None
         self.set_allowed_session = set()

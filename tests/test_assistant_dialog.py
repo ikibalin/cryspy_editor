@@ -318,3 +318,37 @@ def test_request_is_not_given_again_with_the_answers(plan_tool, monkeypatch):
         assistant.ask(answer)
     assert all("request" not in arguments for _, arguments in plan_tool[1:])
     assert not assistant.is_asking()
+
+
+def test_value_answered_before_in_the_chat_is_not_asked_again(monkeypatch):
+    """Every action with k (report_irreps_of_k, report_magnetic_models,
+    the ranking) asked the same k that the user had confirmed: the answer
+    to the same question with the same proposal of CrysPy is taken, the
+    result says so; a new chat asks again, a question without a proposal
+    (ask_user of the model) is asked every time."""
+    l_call = []
+    d_k = {"name": "k", "question": "the propagation vector k", "type": "array", "items": {"type": "number"},
+           "proposal": [0.5, 0.5, 0.0]}
+    d_free = {"name": "answer_1", "question": "Which experiment?", "type": "string"}
+
+    def call_assistant_tool(cryspy_object, name, arguments, ask_required=False, progress=None):
+        l_call.append((name, dict(arguments)))
+        d_missing = d_k if name == "report" else d_free
+        if d_missing["name"] not in arguments:
+            return {"text": f"{name} needs to know: k", "missing": [d_missing], "flag_object_changed": False}
+        return {"text": f"{name} done", "flag_object_changed": name == "report"}
+
+    monkeypatch.setattr(assistant_tools, "call_assistant_tool", call_assistant_tool)
+    assistant_tools.forget_answers()
+    dialog, _ = assistant_tools.run_tool("report", None, {})
+    assert isinstance(dialog, Dialog) and dialog.answer("yes")[0]
+    assert dialog.finish() == "report done"
+    text, flag_changed = assistant_tools.run_tool("report", None, {})
+    assert text == ("the propagation vector k = 0.5 0.5 0: as answered before in this chat (give it in the "
+                    "arguments for another value).\nreport done")
+    assert flag_changed is True and l_call[-1] == ("report", {"k": [0.5, 0.5, 0.0]})
+    dialog, _ = assistant_tools.run_tool("ask_user", None, {})
+    assert dialog.answer("exp1")[0] and dialog.finish() == "ask_user done"
+    assert isinstance(assistant_tools.run_tool("ask_user", None, {})[0], Dialog)
+    assistant_tools.forget_answers()
+    assert isinstance(assistant_tools.run_tool("report", None, {})[0], Dialog)
