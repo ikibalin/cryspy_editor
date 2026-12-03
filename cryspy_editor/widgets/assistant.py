@@ -642,6 +642,36 @@ class LocalModel:
         return answer
 
 
+STEPS_NOT_DONE = "Steps of the recipe {recipe} not done: {steps}."
+STEPS_NOT_DONE_WHEN = "Steps of the recipe {recipe} not done, needed when their 'When' holds: {steps}."
+
+
+def form_steps_not_done(l_step: list, cryspy_object=None) -> list:
+    """Lines that name the steps of the recipes followed in the work (by
+    get_recipe or use_recipe) none of whose actions was done, so that the
+    end of the work before the last step is seen and not claimed as done;
+    the conditions written with kinds of experiments are checked on the
+    object."""
+    from cryspy.procedure_assistant import recipes
+    find = getattr(recipes, "find_steps_not_done", None)  # CrysPy newer than 0.21
+    if find is None:
+        return []
+    l_done = [(action, arguments) for _, action, arguments, _ in l_step]
+    l_name = dict.fromkeys(str(arguments.get("name", "")) for _, action, arguments, result in l_step
+                           if action in ("get_recipe", "use_recipe") and not str(result).startswith("Error"))
+    ls_out = []
+    for name in l_name:
+        recipe = recipes.take_recipe(name) if name else None
+        if recipe is None:
+            continue
+        l_always, l_condition = find(recipe, l_done, cryspy_object)
+        if l_always:
+            ls_out.append(STEPS_NOT_DONE.format(recipe=name, steps=", ".join(l_always)))
+        if l_condition:
+            ls_out.append(STEPS_NOT_DONE_WHEN.format(recipe=name, steps=", ".join(l_condition)))
+    return ls_out
+
+
 class Assistant:
     """Chat with a model (an object with chat(messages, flag_json) -> str,
     such as LocalModel) that chooses the actions of CrysPy."""
@@ -1085,6 +1115,8 @@ class Assistant:
             ls_out.append(f"{out['stopped']} The results above are those of the actions done.")
         if answer:
             ls_out.append(answer)
+        if out["dialog"] is None:  # the work has ended: the steps of its recipes not done are told
+            ls_out.extend(form_steps_not_done(out["steps"], agent.state.get("cryspy_object")))
         s_steps = form_steps_text(l_step) if l_step else ""
         text_all = "\n\n".join([s_steps] + ls_out if s_steps else ls_out) or "No answer: try to ask in other words."
         self._remember(question, text_all)
