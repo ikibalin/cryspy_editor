@@ -207,8 +207,9 @@ assistant works:
   send it to start with it; nothing has to be approved. The assistant looks at the data
   and the model (powder and single crystal, as far as the actions and recipes
   of CrysPy go), chooses every next step from the results and asks no
-  questions. It works on a copy of the model: the model of the file is never
-  replaced (the History menu and Undo work as usual). It stops when the
+  questions. It works on a copy of the model: the model of the file is
+  replaced only when you click **Take the model of R@R** under its answer
+  (Undo and the History menu give the model before). It stops when the
   analysis is done, when data or actions are missing, or when no further step
   is justified, and says why. Its automatic request is shown in the chat
   under "R@R:". After a session the mode is **Act** again, so the next request

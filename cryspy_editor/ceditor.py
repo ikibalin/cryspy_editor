@@ -34,7 +34,7 @@ from cryspy import (
 from cryspy import L_DATA_CLASS, L_ITEM_CLASS, L_LOOP_CLASS
 
 
-from cryspy_editor.widgets.assistant_report import REPORT_NAME
+from cryspy_editor.widgets.assistant_report import REPORT_NAME, set_report_text, take_report_text
 from cryspy_editor.widgets.w_constraint_dialog import ConstraintDialog
 from cryspy_editor.widgets.w_parameters_dialog import ParametersDialog
 from cryspy_editor.widgets.w_procedure_dialog import (
@@ -1297,6 +1297,22 @@ class CMainWindow(QMainWindow):
         item = rcif_object if way_item is None else take_item(rcif_object, way_item)
         if item is None or item is rcif_object or item is rcif_object[REPORT_NAME]:
             self.renew_w_item_tabs(way_item)
+
+    def replace_object_by_assistant(self, rcif_object) -> bool:
+        """rcif_object (the working copy of R@R) becomes the object of the
+        file with the report of the file; undo_assistant_change gives the
+        object before. False while a calculation runs."""
+        if self.cthread.isRunning():
+            return False
+        self.apply_cif_edits()
+        self.remember(ASSISTANT_LABEL)
+        report = take_report_text(getattr(self, "rcif_object", None))
+        if report:
+            set_report_text(rcif_object, report)
+        self.rcif_object = rcif_object
+        self.renew_w_object_panel()
+        self.print_object_info()
+        return True
 
     def assistant_object_changed(self):
         self.renew_w_object_panel()

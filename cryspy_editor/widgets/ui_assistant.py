@@ -73,6 +73,9 @@ L_MODES = (
 PLACEHOLDER_RR = "R@R: send a remark to start the analysis with it, or click Start R@R"
 RR_START = "Start R@R"
 RR_START_TITLE = "R@R analyses the opened file on a copy of the model and writes its report:"
+RR_TAKE = "Take the model of R@R"
+RR_TAKEN = ("The model of the file is now the working copy of R@R, with the report. Save the file to keep it; "
+            "Undo or the History menu give the model as it was.")
 # (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
 L_APPROVE_CLASSES = (
     ("read", "reading", "Actions that only show information (list, show, describe, help)"),
@@ -616,13 +619,18 @@ class AssistantWindow(QtWidgets.QWidget):
     # _report_md was added (the tree of the object changes)
     signal_report_changed = pyqtSignal(bool)
 
-    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
+    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None,
+                 replace_cryspy_object=None):
         super().__init__(parent, QtCore.Qt.Window)
         # undo() -> bool: the object goes back to the state before the last
         # change of the assistant; peek_cryspy_object() -> the object, without
-        # keeping its state in History (for the proposed requests)
+        # keeping its state in History (for the proposed requests);
+        # replace_cryspy_object(obj) -> bool: obj becomes the object of the
+        # file, undo() gives the one before (Take the model of R@R)
         self.undo = undo
         self.peek_cryspy_object = peek_cryspy_object
+        self.replace_cryspy_object = replace_cryspy_object
+        self.rr_working_object = None  # the model of the last session of R@R
         # buttons in the chat are links "act:<token>:<number>"; only those of
         # the last reply work (the token changes with every reply)
         self.link_token = 0
@@ -947,7 +955,7 @@ class AssistantWindow(QtWidgets.QWidget):
     def append_links(self, l_link: list, title: str = ""):
         """Buttons under the last message: l_link = [(kind, label, value)];
         kind "answer" and "request" send value as typed text, "undo" calls
-        undo(), "rr" starts R@R. The buttons of earlier messages stop working."""
+        undo(), "rr" starts R@R, "take_rr" takes its model. The buttons of earlier messages stop working."""
         self.link_token += 1
         self.l_link = list(l_link)
         ls_html = [f"<a href='act:{self.link_token}:{number}' style='text-decoration: none'>"
@@ -965,6 +973,9 @@ class AssistantWindow(QtWidgets.QWidget):
         self.l_link = []  # one click per reply
         if kind == "rr":
             self.start_rock_and_roll()
+            return
+        if kind == "take_rr":
+            self.take_rock_and_roll_model(label)
             return
         if kind == "undo":
             if self.undo is not None and self.undo():
@@ -1101,10 +1112,12 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def on_reply(self, result: dict):
         self.append_history("AI", result["text"])
+        self.rr_working_object = None
         if result.get("rock_and_roll"):  # matplotlib makes the figures in the thread of the window
             d_rock_and_roll = result["rock_and_roll"]
             d_rock_and_roll["session"].write = self.write_report
             add_session_figures(d_rock_and_roll)
+            self.rr_working_object = d_rock_and_roll["working_object"]
         self.finish_report(flag_renew=not result.get("flag_object_changed", False))
         flag_question = bool(result.get("question", False))
         self._ready_for_input(flag_question)
@@ -1121,8 +1134,21 @@ class AssistantWindow(QtWidgets.QWidget):
             if self.undo is not None:
                 l_link.append(("undo", "Undo this change", ""))
             self.signal_object_changed.emit()
+        if self.rr_working_object is not None and self.replace_cryspy_object is not None:
+            l_link.append(("take_rr", RR_TAKE, ""))
         if l_link:
             self.append_links(l_link)
+
+    def take_rock_and_roll_model(self, label: str):
+        """The working copy of the last session of R@R becomes the model of
+        the file (with the report of the file); Undo gives the one before."""
+        working_object, self.rr_working_object = self.rr_working_object, None
+        if working_object is None or not self.replace_cryspy_object(working_object):
+            return
+        self.append_history("You", label)
+        self.append_history("AI", RR_TAKEN)
+        if self.undo is not None:
+            self.append_links([("undo", "Undo this change", "")])
 
     def on_error(self, msg: str):
         self.append_history("Error", msg)
@@ -1157,7 +1183,8 @@ class AssistantController(QObject):
         self.window = AssistantWindow(
             take_cryspy_object=take_cryspy_object, parent=main_window,
             undo=getattr(main_window, "undo_assistant_change", None),
-            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
+            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None),
+            replace_cryspy_object=getattr(main_window, "replace_object_by_assistant", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
         # the report grows as R@R works: the main window shows it again

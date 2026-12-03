@@ -295,3 +295,36 @@ def test_actions_outside_the_object_are_left_out_by_their_flag(monkeypatch):
     monkeypatch.setattr(assistant_module, "D_TOOLS", d_tools)
     l_action = take_rock_and_roll_actions()
     assert "upload_results" not in l_action and "show_more" in l_action
+
+
+def test_model_of_rock_and_roll_is_taken_on_request_and_undone(editor_window):
+    from types import SimpleNamespace
+
+    from PyQt5 import QtCore
+
+    from cryspy_editor.widgets.ui_assistant import RR_TAKE
+    main_window = editor_window
+    window = main_window.assistant_controller.window
+    obj = main_window.take_rcif_object()  # the state before R@R is kept for Undo
+    set_report_text(obj, "# Analysis report\n\n## R@R 1 · 2026-12-03 10:00")
+    crystal_name = obj.items[0].get_name()
+    length_a = obj.items[0].cell.length_a
+    working_object = copy.deepcopy(obj)
+    remove_report(working_object)
+    working_object.items[0].cell.length_a = length_a + 0.1  # a better model found by R@R
+    session = SimpleNamespace(write=None)
+    window.on_reply({"text": "The fit is better.", "flag_object_changed": True, "question": False,
+                     "rock_and_roll": {"working_object": working_object, "session": session,
+                                       "flag_calculated": False}})
+    assert [link[0] for link in window.l_link] == ["undo", "take_rr"]
+    assert main_window.rcif_object is obj  # nothing is taken without the click
+    window.on_link(QtCore.QUrl(f"act:{window.link_token}:1"))
+    assert main_window.rcif_object is working_object
+    assert main_window.rcif_object[crystal_name].cell.length_a == pytest.approx(length_a + 0.1)
+    assert take_report_text(main_window.rcif_object).startswith("# Analysis report")  # the report is kept
+    assert f"You:\n{RR_TAKE}" in window.history_view.toPlainText()
+    # Undo gives the model before
+    assert [link[0] for link in window.l_link] == ["undo"]
+    window.on_link(QtCore.QUrl(f"act:{window.link_token}:0"))
+    assert main_window.rcif_object[crystal_name].cell.length_a == pytest.approx(length_a)
+    assert take_report_text(main_window.rcif_object).startswith("# Analysis report")
