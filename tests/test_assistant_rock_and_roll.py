@@ -22,6 +22,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_LONG_MEMORY,
     RR_NO_REQUEST,
     RR_NO_STOP_AT_START,
+    RR_ANSWER_ONLY,
     RR_QUESTION,
     RockAndRoll,
     form_assistant_guide,
@@ -145,7 +146,24 @@ def test_question_of_the_assistant_is_given_to_rock_and_roll():
                                       "answer_options": ["yes", "always", "no"]})
     assert d_turn["request"] == "yes"
     prompt = model.llm.l_messages[1][1]["content"]
-    assert RR_QUESTION in prompt and "Possible answers: yes, always, no." in prompt
+    assert RR_QUESTION.format(task="Refine the scale.") in prompt and "Possible answers: yes, always, no." in prompt
+
+
+def test_a_command_is_not_an_answer_to_a_question():
+    """In a real run R@R answered a question of a running recipe with the
+    recipe itself ('@magnetic_structure_k'): it is asked once more to answer;
+    the request the assistant works on stays the one before the answers."""
+    model = make_model([turn("@magnetic_structure_k"), turn("@magnetic_structure_k"), turn("yes"),
+                        turn("Tb"), turn("Calculate the model.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    question = {"text": "Q1: Am I right that k is (1/2, 1/2, 0)?", "question": True}
+    assert rock_and_roll.next_turn(question)["request"] == "yes"
+    assert RR_ANSWER_ONLY in model.llm.l_messages[2][-1]["content"]
+    rock_and_roll.next_turn(question)
+    assert 'your request "@magnetic_structure_k"' in model.llm.l_messages[3][1]["content"]
+    assert rock_and_roll.next_turn({"text": "Done."})["request"] == "Calculate the model."
+    assert rock_and_roll.task == "Calculate the model."
 
 
 def test_stop_without_a_request_after_the_limit_and_a_long_memory():
@@ -235,7 +253,7 @@ def test_rock_and_roll_answers_the_questions_of_the_assistant(chat):
     text = window.history_view.toPlainText()
     assert "R@R:\nyes" in text
     prompt = window.assistant.model.llm.l_messages[2][1]["content"]
-    assert RR_QUESTION in prompt and "Possible answers:" in prompt
+    assert RR_QUESTION.format(task="Set the cell length a to 5.5.") in prompt and "Possible answers:" in prompt
     assert take_length_a(obj) == pytest.approx(5.5)
     assert "asks a question" in take_report_text(obj)
 

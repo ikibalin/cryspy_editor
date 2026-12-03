@@ -51,8 +51,10 @@ the assistant what the file holds, what the fit shows, which recipe fits, what a
 After every reply:
 1. Analyse it: what it shows about the data and the model, what is uncertain, what to check next.
 2. Keep your report: it is your memory between the requests and the sessions, and the person reads
-   it. Add to it or rewrite it: results with their numbers (from the replies only), interpretation,
-   uncertainties, next steps. The program keeps the log of your requests and the figures itself.
+   it. Add only what is new: results with their numbers (from the replies only), interpretation,
+   uncertainties, decisions; "" when the reply brings nothing new. Never repeat the status or the
+   next step at every request: rewrite the report instead. The program keeps the log of your
+   requests and the figures itself.
 3. Ask the assistant the next request, or answer its question.
 
 Ask one clear request at a time, as a person types it: in plain words ("What does the file hold?",
@@ -96,8 +98,13 @@ RR_ASSISTANT = """What the AI Assistant can do, as the person sees it in the cha
 - '@<recipe>' runs a recipe of its CookBook step by step; 'What can you do?' lists all its actions."""
 RR_LONG_MEMORY = ("Your report is longer than {n} characters, only its end is shown: rewrite it shorter "
                   "(key \"report\"), keeping the results and the conclusions.")
-RR_QUESTION = ("The AI Assistant asks you a question and waits for the answer: give the answer in "
-               "\"request\".")
+RR_QUESTION = ("The AI Assistant asks you this question in the middle of its work on your request "
+               "\"{task}\" and waits for the answer: give the answer itself in \"request\" (yes, no, a "
+               "value or one of the possible answers), never a new request; the work then goes on. The "
+               "assistant asks again for every action that needs the value, so a question you have answered "
+               "before is answered again.")
+RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assistant: it is still working on "
+                  "your request. Answer the question itself in \"request\" (or \"cancel\" to stop that work).")
 RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
 RR_LIMIT = f"The limit of {{n}} requests of {RR_LABEL} in one session is reached."
 
@@ -145,6 +152,8 @@ class RockAndRoll:
         self.max_requests = max_requests
         self.n_request = 0
         self.request = ""
+        self.task = ""  # the request the assistant works on; the answers to its questions go on with it
+        self.flag_question = False
         self.flag_calculated = False
 
     def report_text(self) -> str:
@@ -176,7 +185,7 @@ class RockAndRoll:
             if reply.get("question"):
                 l_option = reply.get("answer_options") or []
                 s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
-                ls_out.append(f"{RR_QUESTION}{s_option}")
+                ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
         return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant)},
                 {"role": "user", "content": "\n\n".join(ls_out)}]
@@ -198,10 +207,14 @@ class RockAndRoll:
         to stop (then "request" is None), "analysis": its analysis}."""
         if self.n_request >= self.max_requests:
             return {"request": None, "stop": RR_LIMIT.format(n=self.max_requests), "analysis": ""}
+        self.flag_question = bool(reply and reply.get("question"))
         messages = self.form_messages(reply)
         d_turn = take_json_object(self.chat(messages)) or {}
         if self.n_request == 0 and not str(d_turn.get("request") or "").strip():  # once: ask the assistant first
             messages.append({"role": "user", "content": RR_NO_STOP_AT_START})
+            d_turn = take_json_object(self.chat(messages)) or {}
+        elif self.flag_question and str(d_turn.get("request") or "").strip().startswith("@"):  # once
+            messages.append({"role": "user", "content": RR_ANSWER_ONLY})
             d_turn = take_json_object(self.chat(messages)) or {}
         report = str(d_turn.get("report") or "").strip()
         if report:
@@ -218,6 +231,8 @@ class RockAndRoll:
                     "analysis": analysis}
         self.n_request += 1
         self.request = request
+        if not self.flag_question:
+            self.task = request
         return {"request": request, "stop": None, "analysis": analysis}
 
     def add_reply(self, reply: dict):
