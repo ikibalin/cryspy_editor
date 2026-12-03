@@ -352,3 +352,14 @@ def test_value_answered_before_in_the_chat_is_not_asked_again(monkeypatch):
     assert isinstance(assistant_tools.run_tool("ask_user", None, {})[0], Dialog)
     assistant_tools.forget_answers()
     assert isinstance(assistant_tools.run_tool("report", None, {})[0], Dialog)
+
+
+def test_no_with_the_value_gives_the_value():
+    """R@R answered 'no 0.5 0.5 0' to a proposed k and was asked the value
+    again: the words after 'no' are the value; a bare 'no' asks for it."""
+    question = Question("k", "the propagation vector k", lambda text: [float(word) for word in text.split()],
+                        proposal=[0., 0., 0.5])
+    dialog = Dialog("report", [question], lambda values: "")
+    assert dialog.answer("no, 0.5 0.5 0")[0] and dialog.values["k"] == [0.5, 0.5, 0.]
+    dialog = Dialog("report", [question], lambda values: "")
+    assert dialog.answer("no") == (False, "Then give the correct value.")

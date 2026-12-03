@@ -169,12 +169,15 @@ class Dialog:
             value = proposal
             message = f"Ok: {question.text} is {question.describe(value)}."
         else:
+            if proposal is not None and is_no(text):
+                # 'no', or 'no, 0 0 1/2': the proposal is refused, the rest is the value
+                text = re.sub(r"^\W*[\w']+[\s,;:.!-]*", "", str(text), count=1)
+                if text.strip() == "":
+                    self.l_dropped.append(question.key)
+                    return False, "Then give the correct value."
             try:
                 value = question.read(text)
             except (ValueError, TypeError, KeyError, IndexError) as e:
-                if proposal is not None and is_no(text):
-                    self.l_dropped.append(question.key)
-                    return False, "Then give the correct value."
                 return False, f"Not understood: {e}"
             if question.is_whole_question():
                 message = f"Thank you: {question.describe(value)}."
