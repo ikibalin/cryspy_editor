@@ -42,6 +42,11 @@ AI Assistant of CrysPy Editor as a person does in its chat. It does what you ask
 refinements, recipes of its CookBook, information about the object and the methods) and replies; its
 replies are your only source of facts. Nobody else answers you.
 
+The person may give a goal for the session (write a report of the current analysis, find the
+magnetic structure from the data, check the extinction, ...). Then the goal decides what you analyse
+and in which order, your report is written for it, and you stop when it is reached or cannot be.
+Without a goal, analyse the data and the model as far as the results justify.
+
 You know nothing about the file until the assistant tells you, and you never need to: the assistant
 reads the file for you. Missing information is never a reason to stop, it is the next request: ask
 the assistant what the file holds, what the fit shows, which recipe fits, what a parameter means.
@@ -142,8 +147,9 @@ class RockAndRoll:
     """One session of R@R: its report and its requests.
 
     model: the chat model (the same one as of the assistant); report_text:
-    the report found in the file; remark: words of the person given to R@R
-    for the whole session."""
+    the report found in the file; remark: the goal of the person for the
+    whole session (the words typed before Rock and Roll starts), also kept
+    in the log of the report."""
 
     def __init__(self, model, report_text: str = "", remark: str = "", max_requests: int = RR_MAX_REQUESTS,
                  assistant: str = RR_ASSISTANT):
@@ -152,7 +158,10 @@ class RockAndRoll:
         self.analysis, self.figures, self.log = split_report(report_text)
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
-        self.remark = remark.strip()
+        self.remark = " ".join(remark.split())
+        if self.remark:
+            self.add_log_line(f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.0: "
+                              f"goal of the person: {self.remark}")
         self.max_requests = max_requests
         self.n_request = 0
         self.request = ""
@@ -179,7 +188,7 @@ class RockAndRoll:
         l_log = self.log.split("\n")[-N_MAX_LOG_LINES:] if self.log else []
         ls_out.append("The log of your requests:\n" + ("\n".join(l_log) if l_log else "(empty)"))
         if self.remark:
-            ls_out.append(f"Remark of the person for this session: {self.remark}")
+            ls_out.append(f"Goal of the person for this session: {self.remark}")
         if reply is None:
             ls_out.append(RR_START.format(mode=MODE_NAME))
         else:

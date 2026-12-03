@@ -204,7 +204,10 @@ the assistant works:
   changes nothing; you run it (**Run the plan**), change it in words or save it.
 - **Rock and Roll** (R@R in the chat): a second agent, R@R, takes your place
   in the chat. Choosing the mode starts it at once; words typed in the input
-  line before are given to R@R as a remark. R@R knows the assistant as you do
+  line before are the goal of R@R for the session ("find the magnetic
+  structure from the data", "write a report of the current analysis"): it
+  plans its requests and its report for the goal, stops when it is reached,
+  and the goal is kept in the log of the report. R@R knows the assistant as you do
   (what it does, the requests proposed for the file, the recipes of the
   CookBook) and learns everything about the file from it. R@R sends requests
   to the ordinary assistant as you would, under "R@R:", answers its questions and its

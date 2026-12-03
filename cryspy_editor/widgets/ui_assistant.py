@@ -79,9 +79,11 @@ L_MODES = (
                          "_report_md of the file (its memory; shown in the View tab, saved with the file). "
                          "The assistant works on the model of the file: History and Undo keep the state "
                          "before every request. Choosing it starts it; words typed in the input line before "
-                         "are given to R@R as a remark. Stop ends it; then the mode is Act again"),
+                         "are the goal of R@R for the session (e.g. 'find the magnetic structure from the "
+                         "data', 'write a report of the current analysis'). Stop ends it; then the mode is "
+                         "Act again"),
 )
-PLACEHOLDER_RR = f"{MODE_NAME}: send a remark for {RR_LABEL} to start it again with it"
+PLACEHOLDER_RR = f"{MODE_NAME}: send a goal for {RR_LABEL} to start it again with it"
 PLACEHOLDER_RR_THINKING = f"{RR_LABEL} analyses the reply... (Stop ends {MODE_NAME})"
 RR_STOPPED = "Stopped by the person."
 RR_END = (f"{MODE_NAME} ended: {{reason}}\nThe report is in report_md (View tab); the History menu has the "
@@ -1047,7 +1049,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def on_mode_chosen(self, index: int):
         """The user chose a mode in the list: Rock and Roll starts at once,
-        with the words typed in the input line as the remark for R@R (at
+        with the words typed in the input line as the goal of R@R (at
         its end the mode is Act again, so a next request never starts it)."""
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
         if self.mode() == MODE_RR and not self.is_busy() and not self.take_assistant().is_asking():
@@ -1057,7 +1059,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def start_rock_and_roll(self, remark: str = ""):
         """Rock and Roll: R@R (RockAndRoll) takes the place of the person in
-        the chat; a remark typed by the person is shown under 'You:' and
+        the chat; a goal typed by the person is shown under 'You:' and
         given to R@R for the whole session."""
         if self.is_busy():
             return

@@ -64,7 +64,9 @@ def test_first_request_and_the_report_as_memory():
     assert "You are R@R" in messages[0]["content"] and "in English" in messages[0]["content"]
     prompt = messages[1]["content"]
     assert "first analysis of this file" in prompt and "first request" in prompt
-    assert "Remark of the person for this session: look at the background too" in prompt
+    assert "Goal of the person for this session: look at the background too" in prompt
+    # the goal stays in the log of the report, the memory of the next sessions
+    assert "R@R 1.0: goal of the person: look at the background too" in rock_and_roll.report_text()
 
 
 def test_rock_and_roll_knows_the_assistant_as_a_person_does():
