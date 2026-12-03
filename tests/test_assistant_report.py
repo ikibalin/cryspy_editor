@@ -1,6 +1,9 @@
-"""The report of R@R given to the model (functions without the item
-_report_md of CrysPy, so they run with any CrysPy)."""
+"""The report of R@R given to the model and shown in the View tab (functions
+without the item _report_md of CrysPy, so they run with any CrysPy)."""
 import base64
+
+import cryspy
+import pytest
 
 from cryspy_editor.widgets.assistant_report import (
     CONTEXT_CUT,
@@ -62,3 +65,21 @@ def test_context_without_images():
     context = form_report_context(f"# Analysis report\n\n![pnd: fit](data:image/png;base64,{s_data})")
     assert "![pnd: fit](image)" in context and s_data not in context
 
+
+@pytest.mark.skipif(not hasattr(cryspy, "md_to_html"), reason="CrysPy without md_to_html")
+def test_view_shows_images_of_the_report(qapp):
+    """The View tab is a QLabel with the html of md_to_html: Qt decodes the
+    data:image/png;base64 images itself (QtGui, the same on every platform)."""
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    image = QtGui.QImage(40, 30, QtGui.QImage.Format_RGB32)
+    image.fill(QtGui.QColor("red"))
+    byte_array = QtCore.QByteArray()
+    buffer = QtCore.QBuffer(byte_array)
+    buffer.open(QtCore.QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    s_data = base64.b64encode(bytes(byte_array)).decode("ascii")
+    label = QtWidgets.QLabel()
+    label.setText(cryspy.md_to_html(f"![fit](data:image/png;base64,{s_data})"))
+    assert label.sizeHint().width() >= 40 and label.sizeHint().height() >= 30
+    label.setText(cryspy.md_to_html("![fit](data:image/png;base64,AAAA)"))  # not an image
+    assert label.sizeHint().width() < 40
