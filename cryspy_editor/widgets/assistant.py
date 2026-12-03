@@ -1050,9 +1050,13 @@ class Assistant:
         message = message.replace(f"\n{ALL_INFORMATION}", "")
         if on_step is not None:
             on_step(message)
+        # the steps before the answer were in the replies before: the waiting
+        # action, done now with the answers, is the first one of this reply
+        n_done_before = len(agent.state["l_step"]) - 1
         out = agent.resume(result, flag_changed=self.flag_dialog_changed, on_action=on_action,
                            should_stop=lambda: self.flag_stop, on_step=on_step)
         reply = self.form_agent_reply(agent, answer, out, on_step)
+        reply["actions"] = reply["actions"][n_done_before:]
         if on_step is None:
             reply["text"] = f"{message}\n\n{reply['text']}"
         return reply
