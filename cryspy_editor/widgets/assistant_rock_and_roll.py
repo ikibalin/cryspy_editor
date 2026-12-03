@@ -124,8 +124,11 @@ RR_QUESTION = ("The AI Assistant asks you this question in the middle of its wor
                "\"{task}\" and waits for the answer: give the answer itself in \"request\" (yes, no, a "
                "value or one of the possible answers), never a new request; the work then goes on. The "
                "assistant asks again for every action that needs the value, so a question you have answered "
-               "before is answered again. A value the replies do not give and you cannot know (the size of "
-               "the crystal, a condition of the experiment) is never guessed: answer \"cancel\".")
+               "before is answered again. A question with a proposal of CrysPy (\"Am I right that ... is X?\": "
+               "a value found from the data or the knowledge base, as k from the satellites or the magnetic "
+               "atoms of the magnetic element) is answered \"yes\" unless the replies show another value. "
+               "A value nobody proposed that you cannot know (the size of the crystal, a condition of the "
+               "experiment) is never guessed: answer \"cancel\".")
 RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assistant: it is still working on "
                   "your request. Answer the question itself in \"request\" (or \"cancel\" to stop that work).")
 RR_REPEATED = ("You sent this request before in this session and the reply is above: do not send it "
