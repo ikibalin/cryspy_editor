@@ -26,6 +26,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
 
 from test_assistant import RCIF, make_assistant, make_model, reply
 
+# ReportMd and AssistantTool.flag_outside_object came in the same CrysPy (ikibalin/cryspy#239)
 need_report_md = pytest.mark.skipif(not hasattr(cryspy, "ReportMd"),
                                     reason="CrysPy without the item _report_md (ReportMd)")
 
@@ -114,6 +115,7 @@ def test_stop_without_a_request_after_the_limit_and_a_long_memory():
     assert RR_LONG_MEMORY.format(n=6000) in prompt and len(prompt) < 9000
 
 
+@need_report_md
 def test_tools_outside_the_object_are_errors_in_rock_and_roll():
     assistant = make_assistant([])
     obj = cryspy.str_to_globaln(RCIF)
