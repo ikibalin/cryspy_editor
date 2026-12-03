@@ -195,36 +195,36 @@ also finds fragments by meaning and in another language. **Save and update
 index** reads the files once; later only new and changed files are read.
 The index is kept in the `documents_index` folder next to the settings.
 
-**Modes: Act, Plan and R@R.** The list under **Stop** chooses how the
-assistant works:
+**Modes: Act, Plan and Rock and Roll.** The list under **Stop** chooses how
+the assistant works:
 
 - **Act**: you ask for an action, the assistant does it and stops; it does not
   go on to the next step by itself.
 - **Plan**: you give a task, the assistant writes the plan (a recipe) and
   changes nothing; you run it (**Run the plan**), change it in words or save it.
-- **R@R** (Rock-and-Roll): the analysis of the opened file. Choosing it in the
-  list starts nothing: click **Rock and Roll** in the chat, or type a remark and
-  send it to start with it; nothing has to be approved. The assistant looks at the data
-  and the model (powder and single crystal, as far as the actions and recipes
-  of CrysPy go), chooses every next step from the results and asks no
-  questions. It works on a copy of the model: the model of the file is
-  replaced only when you click **Take the model of R@R** under its answer
-  (Undo and the History menu give the model before). It stops when the
-  analysis is done, when data or actions are missing, or when no further step
-  is justified, and says why. Its automatic request is shown in the chat
-  under "R@R:". After a session the mode is **Act** again, so the next request
-  is an ordinary one; choose R@R again for a new session.
+- **Rock and Roll** (R@R in the chat): a second agent, R@R, takes your place
+  in the chat. Choosing the mode starts nothing: click **Rock and Roll** in the
+  chat, or type a remark for R@R and send it. R@R sends requests to the
+  ordinary assistant as you would, under "R@R:", answers its questions and its
+  requests to approve an action, reads every reply, analyses it and decides
+  the next request. The assistant works on the model of the file, as for you:
+  the History menu keeps the state before every request, and Undo works as
+  usual. The actions that write files, use the internet or the CookBook are
+  not used. R@R stops when the analysis is done, when data or actions are
+  missing, when no further step is justified, after 30 requests, or when you
+  press **Stop** (the running step ends first), and says why. Then the mode is
+  **Act** again.
 
-R@R keeps one growing report per file in the item `_report_md` of the rcif
-file (Markdown; select `report_md` in the tree and open its **View** tab).
-Every session adds a section "R@R <number>" with each action, its arguments
-and the result of CrysPy, the reason of the step, the conclusion of the model
-(results, interpretation, uncertainties, next steps) and why the work stopped;
-after a calculation the figures of CrysPy for the working copy are kept in the
-report as images inside the file. A report found in the file is read first and
-continued in its language; a new report is written in English. The report is
-updated in memory after every step and is saved with the file when you save
-it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
+The report of Rock and Roll is the item `_report_md` of the rcif file
+(Markdown; select `report_md` in the tree and open its **View** tab). It is the
+memory of R@R between its requests and sessions; the assistant never reads it.
+R@R writes and rewrites its analysis there (results with their numbers,
+interpretation, uncertainties, next steps). The program adds two parts:
+"Figures of R@R", the figures of CrysPy at the end of the last session that
+calculated (images inside the file), and "Log of R@R", one line per request
+with the actions the assistant really did. A report found in the file is read
+first and continued in its language. The report is saved with the file when
+you save it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
 
 **Commands.** Type `@` in the input line to see the names of the recipes and
 of the actions with a short description (Tab and Shift+Tab go through them,

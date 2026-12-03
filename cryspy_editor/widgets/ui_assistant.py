@@ -7,6 +7,7 @@ import html
 import os
 import time
 import traceback
+from typing import Optional
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import QObject, QThread, pyqtSignal
@@ -16,7 +17,7 @@ from cryspy_editor.widgets.assistant import (
     DEFAULT_SETTINGS,
     INSTALL_HINT,
     L_RECOMMENDED_MODELS,
-    RR_REQUEST,
+    NO_MODEL,
     Assistant,
     get_total_memory_gb,
     take_recommended_index,
@@ -29,7 +30,15 @@ from cryspy_editor.widgets.assistant_commands import (
     form_completions,
     shorten,
 )
-from cryspy_editor.widgets.assistant_report import REPORT_NAME, RR_LABEL, add_session_figures, set_report_text
+from cryspy_editor.widgets.assistant_report import (
+    REPORT_NAME,
+    RR_LABEL,
+    is_report_supported,
+    set_report_text,
+    take_report_text,
+    take_session_figures,
+)
+from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -65,17 +74,23 @@ L_MODES = (
                       "next step by itself"),
     (MODE_PLAN, "Plan", "Plan first: the assistant writes the steps as a recipe and changes nothing; you "
                         "run the plan, change it in words or save it"),
-    (MODE_RR, RR_LABEL, "Rock-and-Roll: the analysis of the opened file, started by the button Rock and Roll "
-                        "in the chat or by a remark you send. The assistant chooses every step itself on a "
-                        "copy of the model, asks nothing and writes the report _report_md of the file "
-                        "(shown in its View tab; saved with the file); then the mode is Act again"),
+    (MODE_RR, MODE_NAME, f"{MODE_NAME}: a second agent, {RR_LABEL}, takes your place in the chat. It asks the "
+                         "assistant, answers its questions, analyses the replies and writes its report "
+                         "_report_md of the file (its memory; shown in the View tab, saved with the file). "
+                         "The assistant works on the model of the file: History and Undo keep the state "
+                         "before every request. Started by the button Rock and Roll in the chat or by a "
+                         "remark you send; Stop ends it; then the mode is Act again"),
 )
-PLACEHOLDER_RR = "R@R: send a remark to start the analysis with it, or click Rock and Roll"
-RR_START = "Rock and Roll"  # the button in the chat that starts R@R
-RR_START_TITLE = "R@R analyses the opened file on a copy of the model and writes its report:"
-RR_TAKE = "Take the model of R@R"
-RR_TAKEN = ("The model of the file is now the working copy of R@R, with the report. Save the file to keep it; "
-            "Undo or the History menu give the model as it was.")
+PLACEHOLDER_RR = f"{MODE_NAME}: send a remark for {RR_LABEL} to start with it, or click Rock and Roll"
+PLACEHOLDER_RR_THINKING = f"{RR_LABEL} analyses the reply... (Stop ends {MODE_NAME})"
+RR_START = MODE_NAME  # the button in the chat that starts Rock and Roll
+RR_START_TITLE = f"{RR_LABEL} takes your place in the chat: it asks the assistant and writes its report:"
+RR_STOPPED = "Stopped by the person."
+RR_END = (f"{MODE_NAME} ended: {{reason}}\nThe report is in report_md (View tab); the History menu has the "
+          "state before every request.")
+RR_NO_FILE = f"No file is opened: {MODE_NAME} analyses the opened rcif file. Open a file and start it again."
+RR_NO_REPORT_ITEM = (f"This version of CrysPy has no item _report_md (ReportMd), where {RR_LABEL} keeps its "
+                     f"report: update CrysPy to use {MODE_NAME}.")
 # (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
 L_APPROVE_CLASSES = (
     ("read", "reading", "Actions that only show information (list, show, describe, help)"),
@@ -517,14 +532,12 @@ class AskWorker(QObject):
     step_text = pyqtSignal(str)  # a step of the work by a recipe, as it goes
     thinking_text = pyqtSignal(str)  # the thinking of the model as it goes, "" starts a reply
     progress_text = pyqtSignal(str)  # iterations of a long action (refinement)
-    report_changed = pyqtSignal(str)  # the whole report _report_md (R@R): the window writes it
 
-    def __init__(self, assistant: Assistant, question: str, cryspy_object, flag_rock_and_roll: bool = False):
+    def __init__(self, assistant: Assistant, question: str, cryspy_object):
         super().__init__()
         self.assistant = assistant
         self.question = question
         self.cryspy_object = cryspy_object
-        self.flag_rock_and_roll = flag_rock_and_roll  # question: the remark of the user, may be ""
         self.time_progress = 0.
 
     def on_progress(self, info: dict):
@@ -542,20 +555,42 @@ class AskWorker(QObject):
             model.on_thinking = self.thinking_text.emit
         set_progress(self.on_progress)
         try:
-            if self.flag_rock_and_roll:
-                result = self.assistant.ask_rock_and_roll(
-                    self.cryspy_object, remark=self.question, on_action=self.action_started.emit,
-                    on_step=self.step_text.emit, on_report=self.report_changed.emit)
-            else:
-                result = self.assistant.ask(
-                    self.question, self.cryspy_object, on_action=self.action_started.emit,
-                    on_step=self.step_text.emit)
-            self.finished.emit(result)
+            self.finished.emit(self.assistant.ask(
+                self.question, self.cryspy_object, on_action=self.action_started.emit,
+                on_step=self.step_text.emit))
         except BaseException as e:  # noqa: BLE001 - the thread must end with a signal
             traceback.print_exc()
             self.error.emit(f"{type(e).__name__}: {e}")
         finally:
             set_progress(None)
+            if model is not None and hasattr(model, "on_thinking"):
+                model.on_thinking = None
+
+
+class RockAndRollWorker(QObject):
+    """Runs RockAndRoll.next_turn in a background thread: R@R reads the
+    reply of the assistant and gives its next request (it does not touch
+    the object; the window writes its report)."""
+
+    finished = pyqtSignal(dict)  # {"request", "stop", "analysis"} of RockAndRoll.next_turn
+    error = pyqtSignal(str)
+    thinking_text = pyqtSignal(str)
+
+    def __init__(self, rock_and_roll: RockAndRoll, reply: Optional[dict]):
+        super().__init__()
+        self.rock_and_roll = rock_and_roll
+        self.reply = reply
+
+    def run(self):
+        model = self.rock_and_roll.model
+        if model is not None and hasattr(model, "on_thinking"):
+            model.on_thinking = self.thinking_text.emit
+        try:
+            self.finished.emit(self.rock_and_roll.next_turn(self.reply))
+        except BaseException as e:  # noqa: BLE001 - the thread must end with a signal
+            traceback.print_exc()
+            self.error.emit(f"{type(e).__name__}: {e}")
+        finally:
             if model is not None and hasattr(model, "on_thinking"):
                 model.on_thinking = None
 
@@ -619,18 +654,14 @@ class AssistantWindow(QtWidgets.QWidget):
     # _report_md was added (the tree of the object changes)
     signal_report_changed = pyqtSignal(bool)
 
-    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None,
-                 replace_cryspy_object=None):
+    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
         super().__init__(parent, QtCore.Qt.Window)
         # undo() -> bool: the object goes back to the state before the last
         # change of the assistant; peek_cryspy_object() -> the object, without
-        # keeping its state in History (for the proposed requests);
-        # replace_cryspy_object(obj) -> bool: obj becomes the object of the
-        # file, undo() gives the one before (Take the model of R@R)
+        # keeping its state in History (for the proposed requests and the
+        # report of Rock and Roll)
         self.undo = undo
         self.peek_cryspy_object = peek_cryspy_object
-        self.replace_cryspy_object = replace_cryspy_object
-        self.rr_working_object = None  # the model of the last session of R@R
         # buttons in the chat are links "act:<token>:<number>"; only those of
         # the last reply work (the token changes with every reply)
         self.link_token = 0
@@ -642,9 +673,10 @@ class AssistantWindow(QtWidgets.QWidget):
         self.take_cryspy_object = take_cryspy_object
         self.thread = None
         self.worker = None
-        # R@R: the object whose report is written (in the thread of the
-        # window, write_report) and the renewals of its view (renew_report)
-        self.rr_object = None
+        # Rock and Roll: the session of R@R, the Stop of the person, and the
+        # renewals of the view of its report (renew_report)
+        self.rock_and_roll: Optional[RockAndRoll] = None
+        self.flag_rr_stop = False
         self.flag_report_pending, self.flag_report_new_item = False, False
         self.timer_report = QtCore.QTimer(self)
         self.timer_report.setSingleShot(True)
@@ -708,8 +740,8 @@ class AssistantWindow(QtWidgets.QWidget):
         layout_input = QtWidgets.QHBoxLayout()
         layout_input.addWidget(self.input_line, 1)
         layout_buttons = QtWidgets.QVBoxLayout()
-        # Act, Plan (Assistant.ask_plan) or R@R (Assistant.ask_rock_and_roll): choosing
-        # R@R starts the analysis of the file, also when it is chosen again
+        # Act, Plan (Assistant.ask_plan) or Rock and Roll (R@R asks the assistant in
+        # place of the person, assistant_rock_and_roll): choosing it starts nothing
         self.combo_mode = QtWidgets.QComboBox()
         for index, (key, label, tooltip) in enumerate(L_MODES):
             self.combo_mode.addItem(label, key)
@@ -820,22 +852,30 @@ class AssistantWindow(QtWidgets.QWidget):
         return self.thread is not None
 
     def _start_thread(self, worker, on_finished, on_error):
-        self.thread = QThread()
-        error_guard.prepare_thread(self.thread)  # 512 KB on macOS by default
-        self.worker = worker
-        worker.moveToThread(self.thread)
-        self.thread.started.connect(worker.run)
+        old_thread = self.thread
+        if old_thread is not None:
+            # Rock and Roll starts its next step from the result of the last one: that
+            # thread has ended its work, its quit (queued after the result) is done now
+            old_thread.quit()
+            old_thread.wait()
+        thread = QThread()
+        error_guard.prepare_thread(thread)  # 512 KB on macOS by default
+        self.thread, self.worker = thread, worker
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
         worker.finished.connect(on_finished)
         worker.error.connect(on_error)
-        worker.finished.connect(self.thread.quit)
-        worker.error.connect(self.thread.quit)
-        self.thread.finished.connect(self._thread_done)
-        self.thread.start()
+        worker.finished.connect(thread.quit)
+        worker.error.connect(thread.quit)
+        thread.finished.connect(lambda: self._thread_done(thread))
+        thread.start()
 
-    def _thread_done(self):
-        self.thread.deleteLater()
-        self.thread = None
-        self.worker = None
+    def _thread_done(self, thread: QThread):
+        """A thread ended: only the current one makes the window free."""
+        thread.deleteLater()
+        if self.thread is thread:
+            self.thread = None
+            self.worker = None
 
     def load_model(self, d_model, settings: dict = None):
         """d_model: see LoadWorker."""
@@ -955,7 +995,7 @@ class AssistantWindow(QtWidgets.QWidget):
     def append_links(self, l_link: list, title: str = ""):
         """Buttons under the last message: l_link = [(kind, label, value)];
         kind "answer" and "request" send value as typed text, "undo" calls
-        undo(), "rr" starts R@R, "take_rr" takes its model. The buttons of earlier messages stop working."""
+        undo(), "rr" starts Rock and Roll. The buttons of earlier messages stop working."""
         self.link_token += 1
         self.l_link = list(l_link)
         ls_html = [f"<a href='act:{self.link_token}:{number}' style='text-decoration: none'>"
@@ -973,9 +1013,6 @@ class AssistantWindow(QtWidgets.QWidget):
         self.l_link = []  # one click per reply
         if kind == "rr":
             self.start_rock_and_roll()
-            return
-        if kind == "take_rr":
-            self.take_rock_and_roll_model(label)
             return
         if kind == "undo":
             if self.undo is not None and self.undo():
@@ -1008,23 +1045,81 @@ class AssistantWindow(QtWidgets.QWidget):
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
 
     def on_mode_chosen(self, index: int):
-        """The user chose a mode in the list: R@R offers the button that
-        starts the analysis (it is never started by the choice alone)."""
+        """The user chose a mode in the list: Rock and Roll offers the button
+        that starts it (it is never started by the choice alone)."""
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
         if self.mode() == MODE_RR and not self.is_busy():
             self.append_links([("rr", RR_START, "")], RR_START_TITLE)
 
     def start_rock_and_roll(self, remark: str = ""):
-        """The analysis of the opened file in the mode R@R; its automatic
-        request is shown under 'R@R:', a remark typed by the user under
-        'You:'."""
+        """Rock and Roll: R@R (RockAndRoll) takes the place of the person in
+        the chat; a remark typed by the person is shown under 'You:' and
+        given to R@R for the whole session."""
         if self.is_busy():
             return
         if remark:
             self.append_history("You", remark)
+        assistant = self.take_assistant()
+        cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+        text = None
+        if assistant.model is None:
+            text = NO_MODEL
+        elif cryspy_object is None or not getattr(cryspy_object, "items", []):
+            text = RR_NO_FILE
+        elif not is_report_supported():
+            text = RR_NO_REPORT_ITEM
+        if text is not None:
+            self.append_history("AI", text)
+            self.set_mode(MODE_ACT)
+            return
+        self.rock_and_roll = RockAndRoll(assistant.model, take_report_text(cryspy_object), remark=remark)
+        self.flag_rr_stop = False
+        assistant.flag_rock_and_roll = True
+        self.run_rock_and_roll_turn(None)
+
+    def run_rock_and_roll_turn(self, reply: Optional[dict]):
+        """R@R reads the reply of the assistant (None at the start) in a
+        thread and gives its next request (on_rock_and_roll_turn)."""
+        self._set_working(PLACEHOLDER_RR_THINKING)
+        worker = RockAndRollWorker(self.rock_and_roll, reply)
+        worker.thinking_text.connect(self.append_thinking)
+        self._start_thread(worker, self.on_rock_and_roll_turn, self.on_rock_and_roll_error)
+
+    def on_rock_and_roll_turn(self, turn: dict):
+        """The request of R@R is sent to the assistant as a request of the
+        person, under 'R@R:'; or Rock and Roll ends."""
+        self.write_report(self.rock_and_roll.report_text())
+        if self.flag_rr_stop:
+            self.finish_rock_and_roll(RR_STOPPED)
+        elif turn["stop"]:
+            self.finish_rock_and_roll(turn["stop"])
         else:
-            self.append_history(RR_LABEL, RR_REQUEST)
-        self._start_request(remark, flag_rock_and_roll=True)
+            self.append_history(RR_LABEL, turn["request"])
+            self._start_request(turn["request"])
+
+    def on_rock_and_roll_error(self, msg: str):
+        self.append_history("Error", msg)
+        self.finish_rock_and_roll(f"error of {RR_LABEL}: {msg}")
+
+    def finish_rock_and_roll(self, reason: str):
+        """The end of a session: the figures of the object when it was
+        calculated, the last line of the log; the mode is Act again, so that
+        the next request is an ordinary one."""
+        rock_and_roll, self.rock_and_roll = self.rock_and_roll, None
+        assistant = self.take_assistant()
+        assistant.flag_rock_and_roll = False
+        cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+        if rock_and_roll.flag_calculated and cryspy_object is not None:  # matplotlib: in this thread
+            rock_and_roll.set_figures(take_session_figures(cryspy_object, rock_and_roll.session))
+        rock_and_roll.finish(reason)
+        self.write_report(rock_and_roll.report_text())
+        if self.flag_report_pending:
+            self.renew_report()
+        self.timer_report.stop()
+        self.flag_report_pending, self.flag_report_new_item = False, False
+        self.append_history(RR_LABEL, RR_END.format(reason=reason))
+        self.set_mode(MODE_ACT)
+        self._ready_for_input(assistant.is_asking())
 
     def on_send(self):
         question = self.input_line.text().strip()
@@ -1037,30 +1132,38 @@ class AssistantWindow(QtWidgets.QWidget):
         self.append_history("You", question)
         self._start_request(question)
 
-    def _start_request(self, question: str, flag_rock_and_roll: bool = False):
-        assistant = self.take_assistant()
-        assistant.flag_plan_mode = self.mode() == MODE_PLAN
+    def _set_working(self, placeholder: str):
+        """The window waits for a reply: only Stop works."""
         self.thoughts_view.clear()  # the thinking of this request only
         self.input_line.clear()
         self.input_line.setEnabled(False)
         self.combo_mode.setEnabled(False)
-        self.input_line.setPlaceholderText("Thinking...")
+        self.input_line.setPlaceholderText(placeholder)
+        self.button_stop.setEnabled(not self.flag_rr_stop)
+
+    def _start_request(self, question: str):
+        assistant = self.take_assistant()
+        assistant.flag_plan_mode = self.mode() == MODE_PLAN
+        self._set_working("Thinking...")
         cryspy_object = None
         if self.take_cryspy_object is not None:
             cryspy_object = self.take_cryspy_object()
-        worker = AskWorker(assistant, question, cryspy_object, flag_rock_and_roll=flag_rock_and_roll)
-        self.rr_object = cryspy_object if flag_rock_and_roll else None
-        self.button_stop.setEnabled(True)
+        worker = AskWorker(assistant, question, cryspy_object)
         worker.action_started.connect(
             lambda action: self.input_line.setPlaceholderText(f"Running '{action}'... (Stop ends the work)"))
         worker.step_text.connect(self.append_step)
         worker.thinking_text.connect(self.append_thinking)
         worker.progress_text.connect(self.input_line.setPlaceholderText)
-        worker.report_changed.connect(self.write_report)
         self._start_thread(worker, self.on_reply, self.on_error)
 
     def on_stop(self):
-        if isinstance(self.worker, AskWorker):
+        if self.rock_and_roll is not None:  # Rock and Roll ends after the running step
+            self.flag_rr_stop = True
+            if isinstance(self.worker, AskWorker):
+                self.worker.assistant.request_stop()
+            self.button_stop.setEnabled(False)
+            self.input_line.setPlaceholderText(f"Stopping {MODE_NAME} after the running step...")
+        elif isinstance(self.worker, AskWorker):
             self.worker.assistant.request_stop()
             self.button_stop.setEnabled(False)
             self.input_line.setPlaceholderText("Stopping after the running action...")
@@ -1076,13 +1179,15 @@ class AssistantWindow(QtWidgets.QWidget):
         self.input_line.setFocus()
 
     def write_report(self, text: str) -> bool:
-        """The report of R@R written into the object, in the thread of the
-        window; the main window shows it at once, or after RR_RENEW_INTERVAL
-        when it was renewed just before."""
-        if self.rr_object is None:
+        """The report of R@R written into the object of the file, in the
+        thread of the window and while no request runs; the main window
+        shows it at once, or after RR_RENEW_INTERVAL when it was renewed
+        just before."""
+        cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+        if cryspy_object is None or not text:
             return False
-        self.flag_report_new_item |= self.rr_object[REPORT_NAME] is None
-        flag_written = set_report_text(self.rr_object, text)
+        self.flag_report_new_item |= cryspy_object[REPORT_NAME] is None
+        flag_written = set_report_text(cryspy_object, text)
         self.flag_report_pending = True
         if not self.timer_report.isActive():
             self.renew_report()
@@ -1098,61 +1203,46 @@ class AssistantWindow(QtWidgets.QWidget):
         if self.flag_report_pending:
             self.renew_report()
 
-    def finish_report(self, flag_renew: bool = True):
-        """The end of R@R: the report is shown as it is now (flag_renew
-        False: the whole object is shown again anyway); the mode is Act
-        again, so that the next request does not start R@R."""
-        if self.rr_object is not None:
-            self.set_mode(MODE_ACT)
-        if flag_renew and self.flag_report_pending:
-            self.renew_report()
-        self.timer_report.stop()
-        self.flag_report_pending, self.flag_report_new_item = False, False
-        self.rr_object = None
+    def take_answer_options(self) -> list:
+        """The possible answers of the question the assistant asks."""
+        dialog = getattr(self.take_assistant(), "dialog", None)
+        if dialog is None or not hasattr(dialog, "current_options"):
+            return []
+        return list(dialog.current_options())
 
     def on_reply(self, result: dict):
         self.append_history("AI", result["text"])
-        self.rr_working_object = None
-        if result.get("rock_and_roll"):  # matplotlib makes the figures in the thread of the window
-            d_rock_and_roll = result["rock_and_roll"]
-            d_rock_and_roll["session"].write = self.write_report
-            add_session_figures(d_rock_and_roll)
-            self.rr_working_object = d_rock_and_roll["working_object"]
-        self.finish_report(flag_renew=not result.get("flag_object_changed", False))
         flag_question = bool(result.get("question", False))
+        if result.get("flag_object_changed", False):
+            self.signal_object_changed.emit()
+        if self.rock_and_roll is not None:  # R@R reads the reply and answers it
+            l_option = self.take_answer_options() if flag_question else []
+            self.rock_and_roll.add_reply(result)
+            self.write_report(self.rock_and_roll.report_text())
+            if self.flag_rr_stop:
+                self.finish_rock_and_roll(RR_STOPPED)
+            else:
+                self.run_rock_and_roll_turn(dict(result, answer_options=[answer for _, answer in l_option]))
+            return
         self._ready_for_input(flag_question)
         l_link = []
-        dialog = getattr(self.take_assistant(), "dialog", None)
-        if flag_question and dialog is not None and hasattr(dialog, "current_options"):
-            l_link = [("answer", label, answer) for label, answer in dialog.current_options()]
+        if flag_question:
+            l_link = [("answer", label, answer) for label, answer in self.take_answer_options()]
         # possible answers of a question written in the answer of the model: a click
         # sends one as the next request, another answer is typed
         l_link.extend(("request", shorten(option, N_MAX_BUTTON), option) for option in result.get("options", []))
         if result.get("plan", False):
             l_link = [("request", "Run the plan", f"@{RUN_PLAN}"), ("request", "Save as recipe", f"@{SAVE_PLAN}")]
-        if result.get("flag_object_changed", False):
-            if self.undo is not None:
-                l_link.append(("undo", "Undo this change", ""))
-            self.signal_object_changed.emit()
-        if self.rr_working_object is not None and self.replace_cryspy_object is not None:
-            l_link.append(("take_rr", RR_TAKE, ""))
+        if result.get("flag_object_changed", False) and self.undo is not None:
+            l_link.append(("undo", "Undo this change", ""))
         if l_link:
             self.append_links(l_link)
 
-    def take_rock_and_roll_model(self, label: str):
-        """The working copy of the last session of R@R becomes the model of
-        the file (with the report of the file); Undo gives the one before."""
-        working_object, self.rr_working_object = self.rr_working_object, None
-        if working_object is None or not self.replace_cryspy_object(working_object):
-            return
-        self.append_history("You", label)
-        self.append_history("AI", RR_TAKEN)
-        if self.undo is not None:
-            self.append_links([("undo", "Undo this change", "")])
-
     def on_error(self, msg: str):
         self.append_history("Error", msg)
-        self.finish_report()
+        if self.rock_and_roll is not None:
+            self.finish_rock_and_roll(f"error of the assistant: {msg}")
+            return
         self._ready_for_input(self.take_assistant().is_asking())
 
 
@@ -1183,8 +1273,7 @@ class AssistantController(QObject):
         self.window = AssistantWindow(
             take_cryspy_object=take_cryspy_object, parent=main_window,
             undo=getattr(main_window, "undo_assistant_change", None),
-            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None),
-            replace_cryspy_object=getattr(main_window, "replace_object_by_assistant", None))
+            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
         # the report grows as R@R works: the main window shows it again
