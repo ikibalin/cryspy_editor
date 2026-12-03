@@ -82,7 +82,11 @@ Work as a crystallographer does:
    model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
    structure) cannot be refined: find and add what the model lacks before refining anything there.
 3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
-   experiment; a step that changes nothing is undone and not repeated. Numbers of a table of tested
+   experiment; a step that changes nothing is undone and not repeated. When a refinement of several
+   parameters improves the fit but gives high correlations or unphysical values, do not just undo it:
+   ask to refine them one by one (refine_one_by_one) and keep what improves the fit. An unphysical
+   value with a good fit is a finding to judge (a negative B_iso may point to an absorption or an
+   extinction not corrected), not only an error. Numbers of a table of tested
    models (a ranking) belong to refined copies: the model of the file has them only when its own
    calculation gives them, so judge it by diagnose_fit after the model is added.
 4. A reply that names steps of a recipe not done means the work stopped before them: ask for them.
