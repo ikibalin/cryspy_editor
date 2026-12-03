@@ -77,6 +77,19 @@ def test_rock_and_roll_knows_the_assistant_as_a_person_does():
     assert guide in prompt and "Missing information is never a reason to stop" in prompt
 
 
+def test_request_goes_on_when_the_model_fills_stop_too():
+    """A real reply: the model filled every key of the format, "stop" next to its request."""
+    model = make_model([json.dumps({
+        "analysis": "This is the first session with an empty report.", "report_add": "", "report": "",
+        "request": "What does the file hold?",
+        "stop": "I stop because this is the mandatory first request to establish context as per the protocol."})])
+    d_turn = RockAndRoll(model).next_turn(None)
+    assert d_turn["request"] == "What does the file hold?" and d_turn["stop"] is None
+    assert len(model.llm.l_messages) == 1  # no correction was needed
+    prompt = model.llm.l_messages[0][0]["content"]
+    assert '"stop" instead of "request"' in prompt and "@summarize_object" in prompt
+
+
 def test_no_stop_before_the_first_request():
     """The model wanted to 'verify the file first': it is told to ask the assistant."""
     model = make_model([turn(stop="Need to verify file contents before calculating."),
@@ -136,7 +149,7 @@ def test_question_of_the_assistant_is_given_to_rock_and_roll():
 
 
 def test_stop_without_a_request_after_the_limit_and_a_long_memory():
-    rock_and_roll = RockAndRoll(make_model(["not json"]))
+    rock_and_roll = RockAndRoll(make_model(["not json", "still not json"]))
     assert rock_and_roll.next_turn(None)["stop"] == RR_NO_REQUEST
     rock_and_roll = RockAndRoll(make_model([turn("a"), turn("b")]), max_requests=1)
     rock_and_roll.next_turn(None)

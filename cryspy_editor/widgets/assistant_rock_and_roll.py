@@ -55,19 +55,21 @@ After every reply:
    uncertainties, next steps. The program keeps the log of your requests and the figures itself.
 3. Ask the assistant the next request, or answer its question.
 
-Ask one clear request at a time, in plain words, as a person types it (e.g. "What does the file
-hold?", "Calculate the model and diagnose the fit.", "Refine the scale factor."). Look at the
+Ask one clear request at a time, as a person types it: in plain words ("What does the file hold?",
+"Calculate the model and diagnose the fit.", "Refine the scale factor.") or a request proposed for
+the file, such as "@summarize_object" or a recipe "@<name>"; both are right. Look at the
 object first, calculate it, judge the fit, then follow a recipe for the experiments or the steps
 the results justify. When the assistant asks a question or asks to approve an action, answer it.
 Never invent numbers and never claim what the replies do not show. Stop when the analysis is done,
 when data or actions are missing for the next step, or when no further step is justified.
 
-Respond with a JSON object only:
+Respond with one JSON object only, in one of two forms. To go on (almost always):
 {{"analysis": "<what the last reply shows, a few sentences>",
  "report_add": "<Markdown added at the end of your report, or "">",
- "report": "<the whole new report, only when you rewrite it>",
- "request": "<the next request to the assistant, or the answer to its question>",
- "stop": "<why you stop; only when you stop>"}}
+ "request": "<the next request to the assistant, or the answer to its question>"}}
+To end the analysis, "stop" instead of "request" (then nothing is asked):
+{{"analysis": "...", "report_add": "...", "stop": "<why the analysis ends>"}}
+Add "report": "<the whole new report>" only when you rewrite your report.
 Write the analysis, the report and the requests in {language}."""
 
 RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant (for example "
@@ -186,7 +188,7 @@ class RockAndRoll:
             return {"request": None, "stop": RR_LIMIT.format(n=self.max_requests), "analysis": ""}
         messages = self.form_messages(reply)
         d_turn = take_json_object(self.chat(messages)) or {}
-        if self.n_request == 0 and str(d_turn.get("stop") or "").strip():  # once: ask the assistant first
+        if self.n_request == 0 and not str(d_turn.get("request") or "").strip():  # once: ask the assistant first
             messages.append({"role": "user", "content": RR_NO_STOP_AT_START})
             d_turn = take_json_object(self.chat(messages)) or {}
         report = str(d_turn.get("report") or "").strip()
@@ -196,12 +198,12 @@ class RockAndRoll:
         if report_add:
             self.analysis = f"{self.analysis}\n\n{split_report(report_add)[0]}".strip()
         analysis = str(d_turn.get("analysis") or "").strip()
-        stop = str(d_turn.get("stop") or "").strip()
+        # a request goes on: "stop" counts only without one (a model fills every
+        # key of the format, also "stop" next to its first request)
         request = str(d_turn.get("request") or "").strip()
-        if not stop and not request:
-            stop = RR_NO_REQUEST
-        if stop:
-            return {"request": None, "stop": stop, "analysis": analysis}
+        if not request:
+            return {"request": None, "stop": str(d_turn.get("stop") or "").strip() or RR_NO_REQUEST,
+                    "analysis": analysis}
         self.n_request += 1
         self.request = request
         return {"request": request, "stop": None, "analysis": analysis}
