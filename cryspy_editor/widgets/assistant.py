@@ -10,6 +10,7 @@ assistant_tools.py, ui_assistant.py): LocalModel talks to the model,
 Assistant asks it for actions in JSON and runs them; only the tools differ
 (here the tools of CrysPy).
 """
+import copy
 import json
 import os
 import re
@@ -35,6 +36,7 @@ from cryspy_editor.widgets.assistant_commands import (
 )
 from cryspy_editor.widgets.assistant_dialog import ALL_INFORMATION, Dialog, is_cancel
 from cryspy_editor.widgets.assistant_language import translate_to_english
+from cryspy_editor.widgets.assistant_report import RR_LABEL, is_calculated
 from cryspy_editor.widgets.assistant_tools import (
     D_TOOLS,
     add_request_methods,
@@ -95,6 +97,34 @@ check_recipe_text and correct it until it is correct; never ask whether to save 
 answer is the text of the recipe only, from its line 'Recipe <name>: <title>': the user runs
 it or asks to change it."""
 PLAN_PREFIX = "plan_"  # the name of a plan that is the name of a recipe gets it
+# Mode R@R (Rock-and-Roll): the assistant analyses the opened file on its own,
+# chooses every next step from the results, works on a copy of the model,
+# never asks the user and writes the report _report_md (assistant_report)
+RR_REQUEST = "Analyse the data and the model of the opened file (mode R@R)."
+RR_RULE = """Mode R@R: nobody gives you a task and nobody answers questions. Analyse the data and
+the model of the opened file on your own; the user only reads the chat and the report. Choose
+every next step from the results: look at what the object holds (summarize_object,
+suggest_recipes), calculate it, read diagnose_fit, then follow the recipe that fits its
+experiments (get_recipe) or the steps the results justify. Powder and single crystal data are
+analysed with the actions and recipes for them. Use only the actions you have; never ask the
+user and never offer choices: decide yourself. The actions work on a copy of the model, so you
+may try a variant or a refinement and go back with undo_refinement when it makes the fit worse.
+Give the final answer when the analysis is done, when data or actions are missing for the next
+step, or when no further step is justified by the results. The final answer is Markdown with
+the parts: results (numbers from the results of the actions only), interpretation,
+uncertainties, next steps, and why you stop. Never claim an action that was not done or failed.
+Write the thoughts and the final answer in {language}."""
+RR_NO_REPORT = "There is no report yet: this is the first analysis of this file."
+RR_REPORT = """The report of the earlier analyses of this file follows. Read it before you choose
+the steps: do not repeat the steps it shows done unless the data or the model changed since,
+and check its important conclusions against the current data and model.
+
+{report}"""
+NO_FILE = "No file is opened: R@R analyses the opened rcif file. Open a file and choose R@R again."
+NO_REPORT_ITEM = ("This version of CrysPy has no item _report_md (ReportMd), where R@R keeps its report: "
+                  "update CrysPy to analyse the file in the mode R@R.")
+RR_STOP_FINAL = "The assistant ended the analysis (see the conclusion)."
+RR_NO_CONCLUSION = "No conclusion was written by the model."
 RE_RECIPE_START = re.compile(r"^Recipe\s+[A-Za-z]", re.MULTILINE)
 NO_PLAN = "Error: there is no plan: switch on Plan and ask for it."
 NO_MODEL = ("No model is loaded (AI assistant -> Load model). Without it type @name to run a recipe "
@@ -641,6 +671,16 @@ class LocalModel:
         return answer
 
 
+def take_rock_and_roll_actions() -> list:
+    """The actions of R@R: all but the questions to the user and the tools
+    that act outside the object (flag_outside_object of the tools of
+    CrysPy: files, the CookBook, the internet), since the analysis works on
+    a copy of the model only. A new tool of these kinds is left out by its
+    flag, not by its name."""
+    return [name for name, tool in D_TOOLS.items()
+            if name != ASK_ACTION and not getattr(tool, "flag_outside_object", False)]
+
+
 class Assistant:
     """Chat with a model (an object with chat(messages, flag_json) -> str,
     such as LocalModel) that chooses the actions of CrysPy."""
@@ -1033,6 +1073,83 @@ class Assistant:
         return self.ask_step_by_step(f"Follow the plan for: {plan['request']}", cryspy_object, [],
                                      on_action, on_step,
                                      l_done=[("get_recipe", {"name": plan["name"]}, plan["text"])])
+
+    def ask_rock_and_roll(self, cryspy_object, remark: str = "", on_action: Optional[Callable] = None,
+                          on_step: Optional[Callable] = None, on_report: Optional[Callable] = None) -> dict:
+        """Mode R@R: the agent loop analyses the opened file on its own.
+
+        The actions work on a copy of the object (the model of the file is
+        never replaced); a question of an action to the user is an error
+        for the model, which chooses another way. The report _report_md of
+        the object (assistant_report) is read first and continued: a new
+        section after every action, the conclusion and the reason of the
+        stop at the end; it stays in memory until the user saves the file.
+        remark: words the user typed in the mode R@R (may be empty);
+        on_report(text): given the whole report after every change; it
+        writes the report into the object itself (the window does it in its
+        thread, while the user may work with the object). Without it the
+        report is written into the object here.
+
+        Returns the reply of ask with "rock_and_roll": {"working_object":
+        the copy after the actions, "session": SessionReport}; the figures
+        are added by the window (add_rock_and_roll_figures)."""
+        from cryspy_editor.widgets.assistant_report import (
+            SessionReport,
+            form_report_context,
+            is_report_supported,
+            remove_report,
+            set_report_text,
+            take_report_labels,
+            take_report_text,
+        )
+        self.flag_stop = False
+        self.dialog, self.agent = None, None  # R@R asks nothing: a pending question is dropped
+        if self.model is None:
+            return {"text": NO_MODEL, "actions": [], "flag_object_changed": False, "question": False}
+        if cryspy_object is None or not getattr(cryspy_object, "items", []):
+            return {"text": NO_FILE, "actions": [], "flag_object_changed": False, "question": False}
+        if not is_report_supported():
+            return {"text": NO_REPORT_ITEM, "actions": [], "flag_object_changed": False, "question": False}
+        text_before = take_report_text(cryspy_object)
+        labels, language = take_report_labels(self.model, text_before)
+
+        def write(text: str) -> bool:
+            if on_report is None:
+                return set_report_text(cryspy_object, text)
+            on_report(text)
+            return True
+        session = SessionReport(text_before, labels, write, remark=remark)
+        working_object = copy.deepcopy(cryspy_object)
+        remove_report(working_object)
+
+        def run_tool_rr(name: str, obj, arguments: dict) -> tuple:
+            result, flag_changed = run_tool(name, obj, arguments)
+            if isinstance(result, Dialog):
+                return (f"Error: {name} needs values only the user knows ({result.prompt()}). In the mode R@R "
+                        "nobody is asked: give them in the arguments or choose another action."), False
+            return result, flag_changed
+
+        l_action = take_rock_and_roll_actions()
+        max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
+        agent = Agent(self.model, run_tool_rr, l_action, take_json_object, max_steps=max_steps)
+        agent.on_observe = session.add_step
+        s_report = RR_REPORT.format(report=form_report_context(text_before)) if text_before.strip() else RR_NO_REPORT
+        s_remark = f"\n\nRemark of the user: {remark}" if remark.strip() else ""
+        request = add_request_methods(f"{RR_REQUEST}{s_remark}", working_object)
+        out = agent.run(form_system_prompt(working_object), [],
+                        f"{RR_RULE.format(language=language)}\n\n{request}\n\n{s_report}",
+                        working_object, on_action=on_action, should_stop=lambda: self.flag_stop, on_step=on_step)
+        l_step = out["steps"]
+        conclusion = out["answer"].strip()
+        if not any(not str(result).startswith("Error") for _, _, _, result in l_step) and claims_done(conclusion):
+            conclusion = NOTHING_DONE
+        session.finish(conclusion or RR_NO_CONCLUSION, out["stopped"] or RR_STOP_FINAL)
+        question = f"[{RR_LABEL}] {remark}".strip()
+        reply = self.form_agent_reply(agent, question, dict(out, flag_object_changed=False), on_step)
+        reply.update({"flag_object_changed": True, "options": [],  # the report is written
+                      "rock_and_roll": {"working_object": working_object, "session": session,
+                                        "flag_calculated": is_calculated(l_step)}})
+        return reply
 
     def resume_agent(self, answer: str, message: str, result: str, on_action: Optional[Callable] = None,
                      on_step: Optional[Callable] = None) -> dict:
