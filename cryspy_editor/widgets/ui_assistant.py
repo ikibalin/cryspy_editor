@@ -671,6 +671,7 @@ class AssistantWindow(QtWidgets.QWidget):
         self.take_cryspy_object = take_cryspy_object
         self.thread = None
         self.worker = None
+        self.next_step = None  # started when the running thread has ended (_after_thread)
         # Rock and Roll: the session of R@R, the Stop of the person, and the
         # renewals of the view of its report (renew_report)
         self.rock_and_roll: Optional[RockAndRoll] = None
@@ -850,30 +851,34 @@ class AssistantWindow(QtWidgets.QWidget):
         return self.thread is not None
 
     def _start_thread(self, worker, on_finished, on_error):
-        old_thread = self.thread
-        if old_thread is not None:
-            # Rock and Roll starts its next step from the result of the last one: that
-            # thread has ended its work, its quit (queued after the result) is done now
-            old_thread.quit()
-            old_thread.wait()
-        thread = QThread()
-        error_guard.prepare_thread(thread)  # 512 KB on macOS by default
-        self.thread, self.worker = thread, worker
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
+        self.thread = QThread()
+        error_guard.prepare_thread(self.thread)  # 512 KB on macOS by default
+        self.worker = worker
+        worker.moveToThread(self.thread)
+        self.thread.started.connect(worker.run)
         worker.finished.connect(on_finished)
         worker.error.connect(on_error)
-        worker.finished.connect(thread.quit)
-        worker.error.connect(thread.quit)
-        thread.finished.connect(lambda: self._thread_done(thread))
-        thread.start()
+        worker.finished.connect(self.thread.quit)
+        worker.error.connect(self.thread.quit)
+        self.thread.finished.connect(self._thread_done)
+        self.thread.start()
 
-    def _thread_done(self, thread: QThread):
-        """A thread ended: only the current one makes the window free."""
-        thread.deleteLater()
-        if self.thread is thread:
-            self.thread = None
-            self.worker = None
+    def _thread_done(self):
+        self.thread.deleteLater()
+        self.thread = None
+        self.worker = None
+        next_step, self.next_step = self.next_step, None
+        if next_step is not None:
+            next_step()
+
+    def _after_thread(self, step):
+        """step() when the running thread has ended, or now: a step of Rock
+        and Roll starts from the result of the step before, whose thread and
+        worker must not be deleted while their queued signals still come."""
+        if self.thread is None:
+            step()
+        else:
+            self.next_step = step
 
     def load_model(self, d_model, settings: dict = None):
         """d_model: see LoadWorker."""
@@ -906,6 +911,7 @@ class AssistantWindow(QtWidgets.QWidget):
     def shutdown(self):
         """Before the program exits: wait for the running request or load
         and free the model, so that llama.cpp does not abort at exit."""
+        self.next_step = None
         thread, worker = self.thread, self.worker
         self.thread = None
         self.worker = None
@@ -1094,7 +1100,7 @@ class AssistantWindow(QtWidgets.QWidget):
             self.finish_rock_and_roll(turn["stop"])
         else:
             self.append_history(RR_LABEL, turn["request"])
-            self._start_request(turn["request"])
+            self._after_thread(lambda: self._start_request(turn["request"]))
 
     def on_rock_and_roll_error(self, msg: str):
         self.append_history("Error", msg)
@@ -1221,7 +1227,8 @@ class AssistantWindow(QtWidgets.QWidget):
             if self.flag_rr_stop:
                 self.finish_rock_and_roll(RR_STOPPED)
             else:
-                self.run_rock_and_roll_turn(dict(result, answer_options=[answer for _, answer in l_option]))
+                reply = dict(result, answer_options=[answer for _, answer in l_option])
+                self._after_thread(lambda: self.run_rock_and_roll_turn(reply))
             return
         self._ready_for_input(flag_question)
         l_link = []
