@@ -584,3 +584,15 @@ def test_unknown_command_is_asked_as_words():
     assert result["text"].endswith("The propagation vectors are found by run_procedure.")
     assert "find propagation vectors" in assistant.model.llm.l_messages[0][-1]["content"]
     assert Assistant(None).ask("@find_propagation_vectors", obj)["text"].startswith("Error: ")
+
+
+def test_command_with_a_question_is_asked_as_words():
+    """'@summarize_object | What magnetic data exists?' gave only an error:
+    the words are no arguments, so the request goes to the model with the
+    action named."""
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant = make_assistant([reply(answer="The file has no magnetic data.")])
+    result = assistant.ask("@summarize_object | What magnetic data exists?", obj)
+    assert result["text"].startswith("The words after '@summarize_object' are not its arguments")
+    assert result["text"].endswith("The file has no magnetic data.")
+    assert "summarize object What magnetic data exists?" in assistant.model.llm.l_messages[0][-1]["content"]

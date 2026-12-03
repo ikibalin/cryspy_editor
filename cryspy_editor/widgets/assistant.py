@@ -643,6 +643,7 @@ class LocalModel:
 
 
 NOT_A_COMMAND = "'@{name}' is neither a recipe nor an action: it is asked as a request in words."
+NOT_ARGUMENTS = "The words after '@{name}' are not its arguments: they are asked as a request in words."
 STEPS_NOT_DONE = "Steps of the recipe {recipe} not done: {steps}."
 STEPS_NOT_DONE_WHEN = "Steps of the recipe {recipe} not done, needed when their 'When' holds: {steps}."
 
@@ -941,17 +942,29 @@ class Assistant:
             if self.model is not None:
                 # a name that is no command (a procedure, a method, words joined by '_'):
                 # the model finds the action by its words, as for a request in words
-                reply = self.ask(f"{name.replace('_', ' ')} {text}".strip(), cryspy_object, on_action, on_step)
-                return dict(reply, text=f"{NOT_A_COMMAND.format(name=name)}\n\n{reply['text']}")
+                return self.ask_command_in_words(name, text, NOT_A_COMMAND.format(name=name), cryspy_object,
+                                                 on_action, on_step)
             text = (f"Error: '@{name}' is neither a recipe nor an action. Type @ to see the names, "
                     "or ask 'what can you do?'.")
             return {"text": text, "actions": [], "flag_object_changed": False, "question": False}
         try:
             arguments = parse_command_arguments(name, text)
         except ValueError as error:
+            if self.model is not None:
+                # '@name | a question in words': not arguments, a request with the action named
+                return self.ask_command_in_words(name, text, NOT_ARGUMENTS.format(name=name), cryspy_object,
+                                                 on_action, on_step)
             return {"text": f"Error: {error}.", "actions": [], "flag_object_changed": False,
                     "question": False}
         return self.run_user_action(name, arguments, question, cryspy_object, on_action)
+
+    def ask_command_in_words(self, name: str, text: str, note: str, cryspy_object,
+                             on_action: Optional[Callable] = None, on_step: Optional[Callable] = None) -> dict:
+        """'@name text' the commands cannot run, asked as a request in words
+        (the name with spaces and the text); the reply says so."""
+        request = f"{name.replace('_', ' ')} {text.lstrip('|:- ').strip()}".strip()
+        reply = self.ask(request, cryspy_object, on_action, on_step)
+        return dict(reply, text=f"{note}\n\n{reply['text']}")
 
     def run_user_action(self, name: str, arguments: dict, question: str, cryspy_object,
                         on_action: Optional[Callable] = None) -> dict:
