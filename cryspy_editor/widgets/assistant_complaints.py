@@ -21,8 +21,10 @@ it is kept only with the consent of the person, the setting
 assistant > Book of complaints and suggestions (complaints_dialog), where
 the person reads and corrects the book. While it is off, the models are not
 asked to complain, nothing is written and there is no file: switching it
-off deletes the book. "Send to the developers..." opens a letter in the
-mail program of the person, who sends it or not.
+off deletes the book. "Send by e-mail..." opens a letter in the mail
+program of the person, "Open a GitHub issue..." the page of a new issue of
+CrysPy Editor (public, for a GitHub account) with the book; the person
+sends it or not.
 
 The complaints of one session of the program with one model and one mode
 are under a heading with the versions of CrysPy and CrysPy Editor, the
@@ -55,6 +57,10 @@ KEY_COMPLAINTS_BOOK = "complaints_book"  # the setting: the person agreed to kee
 DEVELOPER_EMAIL = "iurii.kibalin@ess.eu"
 MAIL_SUBJECT = "CrysPy Editor: book of complaints and suggestions of the AI Assistant"
 N_MAX_MAIL_BODY = 1800  # characters of the book in the letter (mail programs cut longer links)
+GITHUB_NEW_ISSUE = "https://github.com/ikibalin/cryspy_editor/issues/new"
+ISSUE_TITLE = "Book of complaints and suggestions of the AI Assistant"
+N_MAX_ISSUE_BODY = 6000  # characters of the book in the link of a new issue (browsers and GitHub cut longer ones)
+ISSUE_INTRO = "The book of complaints and suggestions of the AI Assistant of CrysPy Editor{s_cut}."
 SOURCE_ASSISTANT = "AI Assistant"
 SOURCE_PROGRAM = "failed action"
 RE_COUNT = re.compile(r" \(×(\d+)\)$")  # a complaint repeated in a session
@@ -105,6 +111,24 @@ def form_mail_url(book_text: str, path: str) -> str:
         s_cut = MAIL_CUT
     body = f"{MAIL_INTRO.format(s_cut=s_cut, path=path)}\n\n{text}"
     return f"mailto:{DEVELOPER_EMAIL}?subject={quote(MAIL_SUBJECT)}&body={quote(body)}"
+
+
+def take_end_of_text(text: str, n_max: int) -> tuple:
+    """(text, True) or its end from the start of a line, (end, False)."""
+    if len(text) <= n_max:
+        return text, True
+    text = text[-n_max:]
+    return (text[text.find("\n") + 1:] if "\n" in text else text), False
+
+
+def form_issue_url(book_text: str) -> str:
+    """Link of the page of a new issue of CrysPy Editor on GitHub with the
+    book (or its end): an issue is public, so the paths of files and the
+    e-mail addresses are left out."""
+    text, flag_all = take_end_of_text(hide_personal(book_text.replace(BOOK_HEADING, "", 1)).strip(),
+                                      N_MAX_ISSUE_BODY)
+    body = f"{ISSUE_INTRO.format(s_cut='' if flag_all else MAIL_CUT)}\n\n{text}"
+    return f"{GITHUB_NEW_ISSUE}?title={quote(ISSUE_TITLE)}&body={quote(body)}"
 
 
 def has_book() -> bool:

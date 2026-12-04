@@ -245,9 +245,12 @@ The book is kept only with your consent (off by default): the window of the
 menu explains what is written and proposes to keep it. There you read and
 correct the book (the file `book_of_complaints_and_suggestions.md` in the folder
 of the settings of CrysPy Editor, over all chats and sessions), **Clear** leaves
-only its heading, and **Send to the developers...** opens a letter to
-iurii.kibalin@ess.eu in your mail program that you read and send (nothing is
-sent by itself). Switching the book off deletes it from the computer. In the
+only its heading, **Send by e-mail...** opens a letter to iurii.kibalin@ess.eu
+in your mail program (private, for everybody) and **Open a GitHub issue...** the
+page of a new issue of CrysPy Editor in your browser (public, needs a GitHub
+account; the paths of files and e-mail addresses are left out, **Summarize by
+AI** removes the other personal information first). You read it and send it:
+nothing is sent by itself. Switching the book off deletes it from the computer. In the
 chat, `@complaints` shows its last complaints and `@complaints clear` clears it.
 It helps the developers make CrysPy and the assistant clearer.
 

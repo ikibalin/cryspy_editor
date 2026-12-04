@@ -366,3 +366,24 @@ def test_window_summarizes_the_book(qapp, monkeypatch, book_on):
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *args: l_info.append(args[2]))
     ComplaintsDialog({}, lambda: True, take_model=lambda: (None, "Load a model.")).summarize()
     assert l_info == ["Load a model."]
+
+
+def test_github_issue_of_the_book(qapp, monkeypatch, book_on):
+    from PyQt5 import QtWidgets
+    from cryspy_editor.widgets.assistant_complaints import GITHUB_NEW_ISSUE, form_issue_url
+    from cryspy_editor.widgets.complaints_dialog import ComplaintsDialog
+    ComplaintsBook().add("AI Assistant", "refine /Users/someone/TbTe3.rcif", "The extinction was not found.")
+    url = form_issue_url(read_book())
+    assert url.startswith(f"{GITHUB_NEW_ISSUE}?title=")
+    body = parse_qs(urlparse(url).query)["body"][0]
+    # public: no paths of files
+    assert "The extinction was not found." in body and "/Users/someone" not in body and "<path>" in body
+    l_url = []
+    monkeypatch.setattr("PyQt5.QtGui.QDesktopServices.openUrl", lambda url: l_url.append(url.toString()) or True)
+    dialog = ComplaintsDialog({}, lambda: True)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.No)
+    dialog.open_issue()  # the warning that an issue is public: not opened
+    assert l_url == []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.Yes)
+    dialog.open_issue()
+    assert len(l_url) == 1 and l_url[0].startswith(GITHUB_NEW_ISSUE)

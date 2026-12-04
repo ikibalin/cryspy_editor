@@ -18,6 +18,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     BOOK_HEADING,
     ComplaintsBook,
     DEVELOPER_EMAIL,
+    form_issue_url,
     form_mail_url,
     is_book_full,
     is_complaints_book_on,
@@ -34,9 +35,14 @@ BOOK_CONSENT = (
     "What makes the work of the AI agents hard is written on this computer to the file\n{path}:\n"
     "the actions of the assistant that failed (with their arguments), the complaints of the assistant "
     "about CrysPy and of R@R about the assistant, with your requests.\n\n"
-    "You read and correct the book in this window. Nothing is sent by itself: \"Send to the "
-    "developers...\" opens a letter in your mail program that you read and send or not. Switching "
-    "the book off deletes it from this computer.")
+    "You read and correct the book in this window. Nothing is sent by itself: \"Send by e-mail...\" "
+    "opens a letter in your mail program, \"Open a GitHub issue...\" a page of a new issue in your "
+    "browser; you read it and send it or not. Switching the book off deletes it from this computer.")
+ISSUE_WARNING = ("A GitHub issue is public: everybody can read it, and you need a GitHub account to send it. "
+                 "The paths of files and the e-mail addresses are left out; \"Summarize by AI\" removes the other "
+                 "personal information first. Without an account, send the book by e-mail.\n\n"
+                 "Open the page of a new issue of CrysPy Editor with the book?")
+NO_BROWSER = "No browser could be opened. Send the book by e-mail, please."
 BOOK_DELETE = "Delete the book of complaints and suggestions from this computer?"
 BOOK_CLEAR = "Delete all complaints of the book? Only its heading is left."
 BOOK_NO_MAIL = f"No mail program could be opened. Send the file {{path}} to {DEVELOPER_EMAIL}, please."
@@ -91,9 +97,14 @@ class ComplaintsDialog(QtWidgets.QDialog):
         self.label_hint = QtWidgets.QLabel()
         self.label_hint.setWordWrap(True)
         self.text_book = QtWidgets.QPlainTextEdit()
-        self.button_send = QtWidgets.QPushButton("Send to the developers...")
-        self.button_send.setToolTip(f"A letter to {DEVELOPER_EMAIL} with the book, opened in your mail program")
+        self.button_send = QtWidgets.QPushButton("Send by e-mail...")
+        self.button_send.setToolTip(f"A letter to {DEVELOPER_EMAIL} with the book, opened in your mail program "
+                                    "(private, for everybody)")
         self.button_send.clicked.connect(self.send_book)
+        self.button_issue = QtWidgets.QPushButton("Open a GitHub issue...")
+        self.button_issue.setToolTip("The page of a new issue of CrysPy Editor with the book, in your browser "
+                                     "(public, needs a GitHub account)")
+        self.button_issue.clicked.connect(self.open_issue)
         self.button_summary = QtWidgets.QPushButton("Summarize by AI")
         self.button_summary.setToolTip(SUMMARY_TIP)
         self.button_summary.clicked.connect(self.summarize)
@@ -104,6 +115,7 @@ class ComplaintsDialog(QtWidgets.QDialog):
         button_close.clicked.connect(self.close)
         layout_buttons = QtWidgets.QHBoxLayout()
         layout_buttons.addWidget(self.button_send)
+        layout_buttons.addWidget(self.button_issue)
         layout_buttons.addWidget(self.button_summary)
         layout_buttons.addWidget(self.button_clear)
         layout_buttons.addStretch(1)
@@ -126,6 +138,7 @@ class ComplaintsDialog(QtWidgets.QDialog):
         self.text_book.setPlainText(self.text_loaded)
         self.text_book.setEnabled(flag_on)
         self.button_send.setEnabled(flag_on)
+        self.button_issue.setEnabled(flag_on)
         self.button_clear.setEnabled(flag_on)
         self.button_summary.setEnabled(flag_on and self.thread is None)
         self.load_hint()
@@ -259,6 +272,20 @@ class ComplaintsDialog(QtWidgets.QDialog):
         url = form_mail_url(self.text_book.toPlainText(), take_book_path())
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
             QtWidgets.QMessageBox.information(self, WINDOW_TITLE, BOOK_NO_MAIL.format(path=take_book_path()))
+
+    def open_issue(self):
+        """The page of a new issue of CrysPy Editor with the book, in the
+        browser of the person, who sends it or not (public: asked first)."""
+        self.save_edits()
+        if not self.has_complaints():
+            QtWidgets.QMessageBox.information(self, WINDOW_TITLE, NOTHING_TO_SEND)
+            return
+        if QtWidgets.QMessageBox.question(
+                self, WINDOW_TITLE, ISSUE_WARNING, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+            return
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(form_issue_url(self.text_book.toPlainText()))):
+            QtWidgets.QMessageBox.information(self, WINDOW_TITLE, NO_BROWSER)
 
     def hideEvent(self, event):
         """Saved however the window is closed (Close, the cross, Escape)."""
