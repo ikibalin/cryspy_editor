@@ -22,7 +22,9 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_LONG_MEMORY,
     RR_NO_REQUEST,
     RR_NO_STOP_AT_START,
+    RR_ANSWER_ONLY,
     RR_QUESTION,
+    RR_REPEATED,
     RockAndRoll,
     form_assistant_guide,
 )
@@ -62,7 +64,9 @@ def test_first_request_and_the_report_as_memory():
     assert "You are R@R" in messages[0]["content"] and "in English" in messages[0]["content"]
     prompt = messages[1]["content"]
     assert "first analysis of this file" in prompt and "first request" in prompt
-    assert "Remark of the person for this session: look at the background too" in prompt
+    assert "Goal of the person for this session: look at the background too" in prompt
+    # the goal stays in the log of the report, the memory of the next sessions
+    assert "R@R 1.0: goal of the person: look at the background too" in rock_and_roll.report_text()
 
 
 def test_rock_and_roll_knows_the_assistant_as_a_person_does():
@@ -75,6 +79,19 @@ def test_rock_and_roll_knows_the_assistant_as_a_person_does():
     RockAndRoll(model, assistant=guide).next_turn(None)
     prompt = model.llm.l_messages[0][0]["content"]
     assert guide in prompt and "Missing information is never a reason to stop" in prompt
+
+
+def test_request_goes_on_when_the_model_fills_stop_too():
+    """A real reply: the model filled every key of the format, "stop" next to its request."""
+    model = make_model([json.dumps({
+        "analysis": "This is the first session with an empty report.", "report_add": "", "report": "",
+        "request": "What does the file hold?",
+        "stop": "I stop because this is the mandatory first request to establish context as per the protocol."})])
+    d_turn = RockAndRoll(model).next_turn(None)
+    assert d_turn["request"] == "What does the file hold?" and d_turn["stop"] is None
+    assert len(model.llm.l_messages) == 1  # no correction was needed
+    prompt = model.llm.l_messages[0][0]["content"]
+    assert '"stop" instead of "request"' in prompt and "@summarize_object" in prompt
 
 
 def test_no_stop_before_the_first_request():
@@ -132,11 +149,43 @@ def test_question_of_the_assistant_is_given_to_rock_and_roll():
                                       "answer_options": ["yes", "always", "no"]})
     assert d_turn["request"] == "yes"
     prompt = model.llm.l_messages[1][1]["content"]
-    assert RR_QUESTION in prompt and "Possible answers: yes, always, no." in prompt
+    assert RR_QUESTION.format(task="Refine the scale.") in prompt and "Possible answers: yes, always, no." in prompt
+
+
+def test_a_command_is_not_an_answer_to_a_question():
+    """In a real run R@R answered a question of a running recipe with the
+    recipe itself ('@magnetic_structure_k'): it is asked once more to answer;
+    the request the assistant works on stays the one before the answers."""
+    model = make_model([turn("@magnetic_structure_k"), turn("@magnetic_structure_k"), turn("yes"),
+                        turn("Tb"), turn("Calculate the model.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    question = {"text": "Q1: Am I right that k is (1/2, 1/2, 0)?", "question": True}
+    assert rock_and_roll.next_turn(question)["request"] == "yes"
+    assert RR_ANSWER_ONLY in model.llm.l_messages[2][-1]["content"]
+    rock_and_roll.next_turn(question)
+    assert 'your request "@magnetic_structure_k"' in model.llm.l_messages[3][1]["content"]
+    assert rock_and_roll.next_turn({"text": "Done."})["request"] == "Calculate the model."
+    assert rock_and_roll.task == "Calculate the model."
+
+
+def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
+    """The chat shows the steps one by one and the reply was 'Done.': R@R
+    gets the reply with the results of the steps (text_all), the end of a
+    long one too; a request sent before is not sent again."""
+    model = make_model([turn("@summarize_object"), turn("@summarize_object"), turn("What is the temperature?")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    s_steps = "[summarize_object] setup: temperature 1.8" + " x" * 3000 + " the end of the steps"
+    d_turn = rock_and_roll.next_turn({"text": "Done.", "text_all": s_steps})
+    prompt = model.llm.l_messages[1][1]["content"]
+    assert "[summarize_object] setup: temperature 1.8" in prompt and "the end of the steps" in prompt
+    assert RR_REPEATED in model.llm.l_messages[2][-1]["content"]
+    assert d_turn["request"] == "What is the temperature?"
 
 
 def test_stop_without_a_request_after_the_limit_and_a_long_memory():
-    rock_and_roll = RockAndRoll(make_model(["not json"]))
+    rock_and_roll = RockAndRoll(make_model(["not json", "still not json"]))
     assert rock_and_roll.next_turn(None)["stop"] == RR_NO_REQUEST
     rock_and_roll = RockAndRoll(make_model([turn("a"), turn("b")]), max_requests=1)
     rock_and_roll.next_turn(None)
@@ -222,7 +271,7 @@ def test_rock_and_roll_answers_the_questions_of_the_assistant(chat):
     text = window.history_view.toPlainText()
     assert "R@R:\nyes" in text
     prompt = window.assistant.model.llm.l_messages[2][1]["content"]
-    assert RR_QUESTION in prompt and "Possible answers:" in prompt
+    assert RR_QUESTION.format(task="Set the cell length a to 5.5.") in prompt and "Possible answers:" in prompt
     assert take_length_a(obj) == pytest.approx(5.5)
     assert "asks a question" in take_report_text(obj)
 

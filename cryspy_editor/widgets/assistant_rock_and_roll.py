@@ -42,6 +42,14 @@ AI Assistant of CrysPy Editor as a person does in its chat. It does what you ask
 refinements, recipes of its CookBook, information about the object and the methods) and replies; its
 replies are your only source of facts. Nobody else answers you.
 
+The person may give a goal for the session (write a report of the current analysis, find the
+magnetic structure from the data, check the extinction, ...). Then the goal decides what you analyse
+and in which order, your report is written for it, and you stop when it is reached or cannot be.
+Without a goal, analyse the data and the model as far as the results justify.
+A goal that is a text (a report, a text for a publication, a summary of the analysis) is written by you
+in your report (key "report"), from the facts and numbers the assistant gives: ask it only for them
+(the model, the experiments, the agreement factors, the magnetic structure), never to write the text.
+
 You know nothing about the file until the assistant tells you, and you never need to: the assistant
 reads the file for you. Missing information is never a reason to stop, it is the next request: ask
 the assistant what the file holds, what the fit shows, which recipe fits, what a parameter means.
@@ -51,27 +59,57 @@ the assistant what the file holds, what the fit shows, which recipe fits, what a
 After every reply:
 1. Analyse it: what it shows about the data and the model, what is uncertain, what to check next.
 2. Keep your report: it is your memory between the requests and the sessions, and the person reads
-   it. Add to it or rewrite it: results with their numbers (from the replies only), interpretation,
-   uncertainties, next steps. The program keeps the log of your requests and the figures itself.
+   it. Add only what is new: results with their numbers (from the replies only), interpretation,
+   uncertainties, decisions; "" when the reply brings nothing new. Never repeat the status or the
+   next step at every request: rewrite the report instead. The program keeps the log of your
+   requests and the figures itself.
 3. Ask the assistant the next request, or answer its question.
 
-Ask one clear request at a time, in plain words, as a person types it (e.g. "What does the file
-hold?", "Calculate the model and diagnose the fit.", "Refine the scale factor."). Look at the
-object first, calculate it, judge the fit, then follow a recipe for the experiments or the steps
-the results justify. When the assistant asks a question or asks to approve an action, answer it.
-Never invent numbers and never claim what the replies do not show. Stop when the analysis is done,
-when data or actions are missing for the next step, or when no further step is justified.
+Ask one clear request at a time, as a person types it, in plain words ("What does the file hold?",
+"Calculate the model and diagnose the fit.", "Find the propagation vectors.", "Refine the scale
+factor."). A command with '@' is only one of the requests proposed for the file or a recipe of the
+lists below, written exactly so and alone ("@summarize_object", "@magnetic_structure_k"); a
+procedure, a method or an action you read about is asked in plain words, never as '@name', and a
+question never follows a command.
 
-Respond with a JSON object only:
+Work as a crystallographer does:
+1. Know the data before the model: ask what every experiment measured (kinds, reflections, fractional
+   indices of satellites, temperature, field) and which crystal (phase) describes it.
+2. Calculate the model and diagnose the fit of every experiment separately. Judge it by chi_sq/n and
+   R_F2 together: chi_sq/n depends on the sigmas of the data, so a high chi_sq/n with a low R_F2 (SIGMA)
+   means sigmas too small after the data reduction (check the integration of the worst reflections),
+   not a wrong model. An experiment the
+   model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
+   structure) cannot be refined: find and add what the model lacks before refining anything there.
+3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
+   experiment; a step that changes nothing is undone and not repeated. A parameter given a start value
+   (a guess, as an extinction radius) is refined first, alone or with the scale, before other ones. When a refinement of several
+   parameters improves the fit but gives high correlations or unphysical values, do not just undo it:
+   ask to refine them one by one (refine_one_by_one) and keep what improves the fit. An unphysical
+   value with a good fit is a finding to judge (a negative B_iso may point to an absorption or an
+   extinction not corrected), not only an error. Numbers of a table of tested
+   models (a ranking) belong to refined copies: the model of the file has them only when its own
+   calculation gives them, so judge it by diagnose_fit after the model is added.
+4. A reply that names steps of a recipe not done means the work stopped before them: ask for them.
+A recipe runs many steps on all the experiments it is for: use it only when its goal is yours and
+the model can describe these experiments; otherwise ask for the single steps.
+When a reply does not answer your request, do not repeat it: name the action ("Calculate the model.",
+"Diagnose the fit.") or ask in other words. When the assistant asks a question or asks to approve
+an action, answer it. Never invent numbers and never claim what the replies do not show. Stop when
+the analysis is done, when data or actions are missing for the next step, or when no further step
+is justified.
+
+Respond with one JSON object only, in one of two forms. To go on (almost always):
 {{"analysis": "<what the last reply shows, a few sentences>",
  "report_add": "<Markdown added at the end of your report, or "">",
- "report": "<the whole new report, only when you rewrite it>",
- "request": "<the next request to the assistant, or the answer to its question>",
- "stop": "<why you stop; only when you stop>"}}
+ "request": "<the next request to the assistant, or the answer to its question>"}}
+To end the analysis, "stop" instead of "request" (then nothing is asked):
+{{"analysis": "...", "report_add": "...", "stop": "<why the analysis ends>"}}
+Add "report": "<the whole new report>" only when you rewrite your report.
 Write the analysis, the report and the requests in {language}."""
 
-RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant (for example "
-            "one of the requests proposed for this file).")
+RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant: with an empty "
+            "report, learn first what the experiments of the file measured and what the model holds.")
 RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
                        "assistant: what you do not know about the file is your first request. Give it now.")
 # what the person sees of the assistant before the first request (form_assistant_guide)
@@ -82,8 +120,21 @@ RR_ASSISTANT = """What the AI Assistant can do, as the person sees it in the cha
 - '@<recipe>' runs a recipe of its CookBook step by step; 'What can you do?' lists all its actions."""
 RR_LONG_MEMORY = ("Your report is longer than {n} characters, only its end is shown: rewrite it shorter "
                   "(key \"report\"), keeping the results and the conclusions.")
-RR_QUESTION = ("The AI Assistant asks you a question and waits for the answer: give the answer in "
-               "\"request\".")
+RR_QUESTION = ("The AI Assistant asks you this question in the middle of its work on your request "
+               "\"{task}\" and waits for the answer: give the answer itself in \"request\" (yes, no, a "
+               "value or one of the possible answers), never a new request; the work then goes on. The "
+               "assistant asks again for every action that needs the value, so a question you have answered "
+               "before is answered again. A question with a proposal of CrysPy (\"Am I right that ... is X?\": "
+               "a value found from the data or the knowledge base, as k from the satellites or the magnetic "
+               "atoms of the magnetic element) is answered \"yes\" unless the replies show another value. "
+               "A value nobody proposed that you cannot know (the size of the crystal, a condition of the "
+               "experiment) is never guessed: answer \"cancel\".")
+RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assistant: it is still working on "
+                  "your request. Answer the question itself in \"request\" (or \"cancel\" to stop that work).")
+RR_REPEATED = ("You sent this request before in this session and the reply is above: do not send it "
+               "again. Use what the replies gave, ask for something else (another action, another "
+               "experiment) or stop.")
+N_MAX_REPEATED = 5  # the last requests of R@R compared with a new one
 RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
 RR_LIMIT = f"The limit of {{n}} requests of {RR_LABEL} in one session is reached."
 
@@ -117,8 +168,9 @@ class RockAndRoll:
     """One session of R@R: its report and its requests.
 
     model: the chat model (the same one as of the assistant); report_text:
-    the report found in the file; remark: words of the person given to R@R
-    for the whole session."""
+    the report found in the file; remark: the goal of the person for the
+    whole session (the words typed before Rock and Roll starts), also kept
+    in the log of the report."""
 
     def __init__(self, model, report_text: str = "", remark: str = "", max_requests: int = RR_MAX_REQUESTS,
                  assistant: str = RR_ASSISTANT):
@@ -127,10 +179,16 @@ class RockAndRoll:
         self.analysis, self.figures, self.log = split_report(report_text)
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
-        self.remark = remark.strip()
+        self.remark = " ".join(remark.split())
+        if self.remark:
+            self.add_log_line(f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.0: "
+                              f"goal of the person: {self.remark}")
         self.max_requests = max_requests
         self.n_request = 0
         self.request = ""
+        self.task = ""  # the request the assistant works on; the answers to its questions go on with it
+        self.l_task = []  # the requests of this session (not the answers), the last ones compared with a new one
+        self.flag_question = False
         self.flag_calculated = False
 
     def report_text(self) -> str:
@@ -151,18 +209,21 @@ class RockAndRoll:
         l_log = self.log.split("\n")[-N_MAX_LOG_LINES:] if self.log else []
         ls_out.append("The log of your requests:\n" + ("\n".join(l_log) if l_log else "(empty)"))
         if self.remark:
-            ls_out.append(f"Remark of the person for this session: {self.remark}")
+            ls_out.append(f"Goal of the person for this session: {self.remark}")
         if reply is None:
             ls_out.append(RR_START.format(mode=MODE_NAME))
         else:
-            s_reply = str(reply.get("text", "")).strip()
+            # with the results of the steps (the chat shows them one by one);
+            # the start and the end (the answer, the question) of a long reply
+            s_reply = str(reply.get("text_all") or reply.get("text", "")).strip()
             if len(s_reply) > N_MAX_REPLY:
-                s_reply = s_reply[:N_MAX_REPLY] + "\n..."
+                n_start = N_MAX_REPLY // 3
+                s_reply = f"{s_reply[:n_start]}\n...\n{s_reply[n_start - N_MAX_REPLY:]}"
             ls_out.append(f"Your request: {self.request}\n\nReply of the AI Assistant:\n{s_reply}")
             if reply.get("question"):
                 l_option = reply.get("answer_options") or []
                 s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
-                ls_out.append(f"{RR_QUESTION}{s_option}")
+                ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
         return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant)},
                 {"role": "user", "content": "\n\n".join(ls_out)}]
@@ -184,10 +245,17 @@ class RockAndRoll:
         to stop (then "request" is None), "analysis": its analysis}."""
         if self.n_request >= self.max_requests:
             return {"request": None, "stop": RR_LIMIT.format(n=self.max_requests), "analysis": ""}
+        self.flag_question = bool(reply and reply.get("question"))
         messages = self.form_messages(reply)
         d_turn = take_json_object(self.chat(messages)) or {}
-        if self.n_request == 0 and str(d_turn.get("stop") or "").strip():  # once: ask the assistant first
+        if self.n_request == 0 and not str(d_turn.get("request") or "").strip():  # once: ask the assistant first
             messages.append({"role": "user", "content": RR_NO_STOP_AT_START})
+            d_turn = take_json_object(self.chat(messages)) or {}
+        elif self.flag_question and str(d_turn.get("request") or "").strip().startswith("@"):  # once
+            messages.append({"role": "user", "content": RR_ANSWER_ONLY})
+            d_turn = take_json_object(self.chat(messages)) or {}
+        elif not self.flag_question and self.is_repeated(str(d_turn.get("request") or "")):  # once
+            messages.append({"role": "user", "content": RR_REPEATED})
             d_turn = take_json_object(self.chat(messages)) or {}
         report = str(d_turn.get("report") or "").strip()
         if report:
@@ -196,15 +264,23 @@ class RockAndRoll:
         if report_add:
             self.analysis = f"{self.analysis}\n\n{split_report(report_add)[0]}".strip()
         analysis = str(d_turn.get("analysis") or "").strip()
-        stop = str(d_turn.get("stop") or "").strip()
+        # a request goes on: "stop" counts only without one (a model fills every
+        # key of the format, also "stop" next to its first request)
         request = str(d_turn.get("request") or "").strip()
-        if not stop and not request:
-            stop = RR_NO_REQUEST
-        if stop:
-            return {"request": None, "stop": stop, "analysis": analysis}
+        if not request:
+            return {"request": None, "stop": str(d_turn.get("stop") or "").strip() or RR_NO_REQUEST,
+                    "analysis": analysis}
         self.n_request += 1
         self.request = request
+        if not self.flag_question:
+            self.task = request
+            self.l_task.append(request)
         return {"request": request, "stop": None, "analysis": analysis}
+
+    def is_repeated(self, request: str) -> bool:
+        """The same request (up to case and spaces) as one of the last ones."""
+        key = " ".join(request.lower().split())
+        return key != "" and key in (" ".join(task.lower().split()) for task in self.l_task[-N_MAX_REPEATED:])
 
     def add_reply(self, reply: dict):
         """The log line of the last request, from the actions in the reply

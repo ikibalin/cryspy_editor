@@ -189,29 +189,67 @@ def take_options(d_missing: dict) -> tuple:
     return tuple(str(option) for option in l_option[:MAX_OPTIONS])
 
 
-def form_dialog(name: str, cryspy_object, arguments: dict, result: dict) -> Dialog:
+# answers of this chat to the values CrysPy proposed (confirmed or corrected):
+# {(name, question, proposal): value}; the same question with the same
+# proposal is not asked again (forget_answers at a new chat)
+D_ANSWERS = {}
+TAKEN_ANSWER = "{question} = {value}: as answered before in this chat (give it in the arguments for another value)."
+
+
+def take_answer_key(d_missing: dict):
+    """Key of an answer that is kept; None for a question without a proposal
+    of CrysPy (a question of the model, ask_user, is asked every time)."""
+    if d_missing.get("proposal") is None:
+        return None
+    return (d_missing["name"], str(d_missing.get("question", "")), json.dumps(d_missing["proposal"], default=str))
+
+
+def forget_answers():
+    D_ANSWERS.clear()
+
+
+def form_dialog(name: str, cryspy_object, arguments: dict, result: dict):
     """Dialog of the arguments of the action that CrysPy asks from the user
     (result["missing"], as MCP elicitation): CrysPy gives the questions and
     checks the answers (cryspy.convert_assistant_answer); when all are
-    known, the action is called again with them."""
-    l_question = [
-        Question(d_missing["name"], d_missing.get("question", d_missing["name"]),
-                 lambda text, d_missing=d_missing: cryspy.convert_assistant_answer(d_missing, text),
-                 proposal=d_missing.get("proposal"), s_proposal=str(d_missing.get("s_proposal", "")),
-                 hint=str(d_missing.get("hint", "")), describe=describe_value,
-                 options=take_options(d_missing))
-        for d_missing in result["missing"]]
+    known, the action is called again with them. A value answered before
+    in this chat (D_ANSWERS) is taken without the question; when all are
+    taken, the action is done at once: (its result, flag_object_changed)."""
+    l_question, d_value, ls_taken = [], {}, []
+    for d_missing in result["missing"]:
+        key = take_answer_key(d_missing)
+        question = d_missing.get("question", d_missing["name"])
+        if key in D_ANSWERS:
+            d_value[d_missing["name"]] = D_ANSWERS[key]
+            ls_taken.append(TAKEN_ANSWER.format(question=question, value=describe_value(D_ANSWERS[key])))
+        l_question.append(Question(
+            d_missing["name"], question,
+            lambda text, d_missing=d_missing: cryspy.convert_assistant_answer(d_missing, text),
+            proposal=d_missing.get("proposal"), s_proposal=str(d_missing.get("s_proposal", "")),
+            hint=str(d_missing.get("hint", "")), describe=describe_value, options=take_options(d_missing)))
     # the text is the message of the tool and "<name> needs to know: ..."
     l_line = str(result["text"]).split("\n")
-    intro = "\n".join(l_line[:-1])
+    intro = "\n".join(l_line[:-1] + ls_taken)
 
     def finish(values: dict):
         # text, or the next Dialog when the tool needs more values; without
         # the request: a tool that proposes values found in it would propose
         # them again instead of taking the answers
+        return run_with_answers(values)[0]
+
+    def run_with_answers(values: dict) -> tuple:
+        for d_missing in result["missing"]:
+            key = take_answer_key(d_missing)
+            if key is not None and d_missing["name"] in values:
+                D_ANSWERS[key] = values[d_missing["name"]]
         d_argument = {key: value for key, value in arguments.items() if key != "request"}
-        return run_tool(name, cryspy_object, dict(d_argument, **values))[0]
-    return Dialog(name, l_question, finish, intro=intro)
+        return run_tool(name, cryspy_object, dict(d_argument, **values))
+
+    dialog = Dialog(name, l_question, finish, intro=intro, values=d_value)
+    if not dialog.is_done():
+        return dialog
+    out, flag_changed = run_with_answers(dict(d_value))
+    return (out if isinstance(out, Dialog) else "\n".join(ls_taken + [str(out)])), flag_changed
 
 
 def run_tool(name: str, cryspy_object, arguments: dict, flag_user: bool = False) -> tuple:
@@ -228,7 +266,8 @@ def run_tool(name: str, cryspy_object, arguments: dict, flag_user: bool = False)
     else:
         result = call_assistant_tool(cryspy_object, name, arguments, ask_required=flag_user)
     if result.get("missing"):
-        return form_dialog(name, cryspy_object, arguments, result), False
+        dialog = form_dialog(name, cryspy_object, arguments, result)
+        return dialog if isinstance(dialog, tuple) else (dialog, False)
     text = str(result["text"])
     if result.get("flag_error", False) and not text.startswith("Error"):
         text = f"Error: {text}"

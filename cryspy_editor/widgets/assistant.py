@@ -42,6 +42,7 @@ from cryspy_editor.widgets.assistant_tools import (
     form_object_recipes_text,
     form_recipes_text,
     form_tools_text,
+    forget_answers,
     is_answer_tool,
     MAX_OPTIONS,
     is_request_tool,
@@ -641,6 +642,38 @@ class LocalModel:
         return answer
 
 
+NOT_A_COMMAND = "'@{name}' is neither a recipe nor an action: it is asked as a request in words."
+NOT_ARGUMENTS = "The words after '@{name}' are not its arguments: they are asked as a request in words."
+STEPS_NOT_DONE = "Steps of the recipe {recipe} not done: {steps}."
+STEPS_NOT_DONE_WHEN = "Steps of the recipe {recipe} not done, needed when their 'When' holds: {steps}."
+
+
+def form_steps_not_done(l_step: list, cryspy_object=None) -> list:
+    """Lines that name the steps of the recipes followed in the work (by
+    get_recipe or use_recipe) none of whose actions was done, so that the
+    end of the work before the last step is seen and not claimed as done;
+    the conditions written with kinds of experiments are checked on the
+    object."""
+    from cryspy.procedure_assistant import recipes
+    find = getattr(recipes, "find_steps_not_done", None)  # CrysPy newer than 0.21
+    if find is None:
+        return []
+    l_done = [(action, arguments) for _, action, arguments, _ in l_step]
+    l_name = dict.fromkeys(str(arguments.get("name", "")) for _, action, arguments, result in l_step
+                           if action in ("get_recipe", "use_recipe") and not str(result).startswith("Error"))
+    ls_out = []
+    for name in l_name:
+        recipe = recipes.take_recipe(name) if name else None
+        if recipe is None:
+            continue
+        l_always, l_condition = find(recipe, l_done, cryspy_object)
+        if l_always:
+            ls_out.append(STEPS_NOT_DONE.format(recipe=name, steps=", ".join(l_always)))
+        if l_condition:
+            ls_out.append(STEPS_NOT_DONE_WHEN.format(recipe=name, steps=", ".join(l_condition)))
+    return ls_out
+
+
 class Assistant:
     """Chat with a model (an object with chat(messages, flag_json) -> str,
     such as LocalModel) that chooses the actions of CrysPy."""
@@ -648,6 +681,7 @@ class Assistant:
     def __init__(self, model):
         self.model = model
         self.history: List[Dict[str, str]] = []
+        forget_answers()  # the answers to the proposed values are of one chat
         self.dialog: Optional[Dialog] = None  # questions of an action to the user
         self.flag_dialog_changed = False  # the action of the dialog changes the CrysPy object
         self.flag_stop = False  # set from the window (request_stop): the agent loop stops
@@ -670,6 +704,7 @@ class Assistant:
 
     def clear_history(self):
         self.history = []
+        forget_answers()  # a new chat asks the proposed values again
         self.dialog = None
         self.agent = None
         self.set_allowed_session = set()
@@ -904,15 +939,32 @@ class Assistant:
                                              on_action, on_step)
             return self.run_recipe_without_model(name, question, cryspy_object, on_step)
         if name not in D_TOOLS:
+            if self.model is not None:
+                # a name that is no command (a procedure, a method, words joined by '_'):
+                # the model finds the action by its words, as for a request in words
+                return self.ask_command_in_words(name, text, NOT_A_COMMAND.format(name=name), cryspy_object,
+                                                 on_action, on_step)
             text = (f"Error: '@{name}' is neither a recipe nor an action. Type @ to see the names, "
                     "or ask 'what can you do?'.")
             return {"text": text, "actions": [], "flag_object_changed": False, "question": False}
         try:
             arguments = parse_command_arguments(name, text)
         except ValueError as error:
+            if self.model is not None:
+                # '@name | a question in words': not arguments, a request with the action named
+                return self.ask_command_in_words(name, text, NOT_ARGUMENTS.format(name=name), cryspy_object,
+                                                 on_action, on_step)
             return {"text": f"Error: {error}.", "actions": [], "flag_object_changed": False,
                     "question": False}
         return self.run_user_action(name, arguments, question, cryspy_object, on_action)
+
+    def ask_command_in_words(self, name: str, text: str, note: str, cryspy_object,
+                             on_action: Optional[Callable] = None, on_step: Optional[Callable] = None) -> dict:
+        """'@name text' the commands cannot run, asked as a request in words
+        (the name with spaces and the text); the reply says so."""
+        request = f"{name.replace('_', ' ')} {text.lstrip('|:- ').strip()}".strip()
+        reply = self.ask(request, cryspy_object, on_action, on_step)
+        return dict(reply, text=f"{note}\n\n{reply['text']}")
 
     def run_user_action(self, name: str, arguments: dict, question: str, cryspy_object,
                         on_action: Optional[Callable] = None) -> dict:
@@ -1050,18 +1102,23 @@ class Assistant:
         message = message.replace(f"\n{ALL_INFORMATION}", "")
         if on_step is not None:
             on_step(message)
+        # the steps before the answer were in the replies before: the waiting
+        # action, done now with the answers, is the first one of this reply
+        n_done_before = len(agent.state["l_step"]) - 1
         out = agent.resume(result, flag_changed=self.flag_dialog_changed, on_action=on_action,
                            should_stop=lambda: self.flag_stop, on_step=on_step)
-        reply = self.form_agent_reply(agent, answer, out, on_step)
+        reply = self.form_agent_reply(agent, answer, out, on_step, n_first_step=n_done_before)
         if on_step is None:
             reply["text"] = f"{message}\n\n{reply['text']}"
         return reply
 
     def form_agent_reply(self, agent: Agent, question: str, out: dict,
-                         on_step: Optional[Callable] = None) -> dict:
+                         on_step: Optional[Callable] = None, n_first_step: int = 0) -> dict:
         """The reply of the agent loop (Agent.run or resume); a loop that
-        asks the user waits in self.agent for the answers."""
-        l_action = [(action, arguments, result) for _, action, arguments, result in out["steps"]]
+        asks the user waits in self.agent for the answers. n_first_step:
+        the steps before it were given in the replies before (resume)."""
+        l_step = out["steps"][n_first_step:]
+        l_action = [(action, arguments, result) for _, action, arguments, result in l_step]
         answer = out["answer"]
         flag_plan = False
         if out["dialog"] is not None:
@@ -1077,14 +1134,19 @@ class Assistant:
             ls_out.append(f"{out['stopped']} The results above are those of the actions done.")
         if answer:
             ls_out.append(answer)
-        s_steps = form_steps_text(out["steps"]) if out["steps"] else ""
+        if out["dialog"] is None:  # the work has ended: the steps of its recipes not done are told
+            ls_out.extend(form_steps_not_done(out["steps"], agent.state.get("cryspy_object")))
+        s_steps = form_steps_text(l_step) if l_step else ""
         text_all = "\n\n".join([s_steps] + ls_out if s_steps else ls_out) or "No answer: try to ask in other words."
         self._remember(question, text_all)
         text = text_all
         if self.agent is not None:  # the questions of the dialog are the reply
             text = self.dialog.start() if on_step is not None else text_all
         elif on_step is not None:  # the steps are shown already
-            text = "\n\n".join(ls_out) or ("Done." if out["steps"] else text_all)
+            text = "\n\n".join(ls_out) or ("Done." if l_step else text_all)
         l_option = [] if self.is_asking() or flag_plan else take_answer_options(answer)
-        return {"text": text, "actions": l_action, "flag_object_changed": out["flag_object_changed"],
+        # text_all: with the results of the steps, for a reader that did not
+        # see them shown one by one (R@R)
+        return {"text": text, "text_all": text_all, "actions": l_action,
+                "flag_object_changed": out["flag_object_changed"],
                 "question": self.is_asking(), "plan": flag_plan, "options": l_option}
