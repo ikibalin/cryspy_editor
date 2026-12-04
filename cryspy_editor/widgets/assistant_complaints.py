@@ -27,7 +27,10 @@ mail program of the person, who sends it or not.
 The complaints of one session of the program with one model and one mode
 are under a heading with the versions of CrysPy and CrysPy Editor, the
 model and the mode, so that the developers can reproduce them; a complaint
-repeated in a session is counted ("(×3)") instead of written again.
+repeated in a session is counted ("(×3)") instead of written again. A book
+of N_MAX_COMPLAINTS complaints is full: nothing more is collected until the
+person sends and clears it, or deletes it (the window of the assistant asks
+once, signal_book_full).
 
 The book grows over the chats and the sessions of the program. The
 complaint of the assistant is shown with its reply (to the person, or to
@@ -62,6 +65,7 @@ N_MAX_COMPLAINT = 500  # characters of one complaint
 N_MAX_ARGUMENTS = 150  # characters of the arguments of a failed action
 N_MAX_ERROR = 300  # characters of the error of a failed action
 N_MAX_SHOWN = 60  # the last entries of the book shown by @complaints
+N_MAX_COMPLAINTS = 300  # a full book: the collection stops until it is sent and cleared or deleted
 
 COMPLAINT_RULE = ("Add \"complaint\": \"<text>\" only when CrysPy made this request hard for you: an action or "
                   "a method you could not find or had to try several times, arguments or a syntax you did not "
@@ -138,6 +142,22 @@ def set_complaints_book_on(flag: bool, d_setup: Optional[dict] = None):
             os.remove(take_book_path())
         except OSError:
             pass
+
+
+def count_complaints() -> int:
+    """The complaints in the book (lines "- ...")."""
+    return sum(1 for line in read_book().split("\n") if line.startswith("- "))
+
+
+def is_book_full() -> bool:
+    """The book kept by the person has N_MAX_COMPLAINTS complaints."""
+    return is_complaints_book_on() and count_complaints() >= N_MAX_COMPLAINTS
+
+
+def is_collecting_complaints() -> bool:
+    """The complaints are collected: the person keeps the book and it is
+    not full (then the models are not asked to complain either)."""
+    return is_complaints_book_on() and count_complaints() < N_MAX_COMPLAINTS
 
 
 def take_book_path() -> str:
@@ -224,7 +244,7 @@ class ComplaintsBook:
         line written ("" for an empty text). A file that cannot be written
         leaves the complaint in l_entry only."""
         text = " ".join(str(text).split())
-        if not text or not is_complaints_book_on():
+        if not text or not is_collecting_complaints():
             return ""
         line = form_entry_line(time.strftime("%Y-%m-%d %H:%M"), source, " ".join(str(request).split()), text)
         self.l_entry.append(line)

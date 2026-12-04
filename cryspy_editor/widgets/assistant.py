@@ -40,7 +40,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     ComplaintsBook,
     form_complaint_note,
     form_context,
-    is_complaints_book_on,
+    is_collecting_complaints,
     take_complaint,
 )
 from cryspy_editor.widgets.assistant_dialog import ALL_INFORMATION, Dialog, is_cancel
@@ -301,7 +301,7 @@ Examples (request: actions):
 
 def form_complaint_rule() -> str:
     """The rule of the complaints, when the person keeps their book."""
-    return f"\n{COMPLAINT_RULE}" if is_complaints_book_on() else ""
+    return f"\n{COMPLAINT_RULE}" if is_collecting_complaints() else ""
 
 
 def form_documents_rule() -> str:
@@ -955,7 +955,7 @@ class Assistant:
         their order, with the one that worked after the failed ones) and the
         complaint of the model into the book; the complaint shown with the
         reply ("" when the person does not keep the book)."""
-        if not is_complaints_book_on():
+        if not is_collecting_complaints():
             return ""
         if self.flag_rock_and_roll:
             mode = "Rock and Roll"
@@ -1077,7 +1077,7 @@ class Assistant:
         elif l_first[0][0] == WRITE_RECIPE:  # writing a recipe changes nothing in the file
             l_action = [action for action in l_action if not D_TOOLS[action].flag_object_changed]
         agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
-                      flag_complaint=is_complaints_book_on())
+                      flag_complaint=is_collecting_complaints())
         out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
                         add_request_methods(question, cryspy_object, request_en),
                         cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
@@ -1102,7 +1102,7 @@ class Assistant:
         l_action = [name for name in D_TOOLS if take_action_class(name) == "read" and name != "save_recipe"]
         max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
         agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
-                      flag_complaint=is_complaints_book_on())
+                      flag_complaint=is_collecting_complaints())
         plan = self.plan if self.plan is not None and not self.plan["flag_run"] else None
         agent.plan_request = plan["request"] if plan is not None else question  # see form_agent_reply
         s_plan = f"\n\nThe current plan (change it as asked):\n{plan['text']}" if plan is not None else ""

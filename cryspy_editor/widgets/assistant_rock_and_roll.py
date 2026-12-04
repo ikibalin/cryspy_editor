@@ -22,7 +22,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     SOURCE_ASSISTANT,
     ComplaintsBook,
     form_context,
-    is_complaints_book_on,
+    is_collecting_complaints,
     take_complaint,
 )
 from cryspy_editor.widgets.assistant_report import (
@@ -219,7 +219,7 @@ class RockAndRoll:
         """A complaint about the reply to the last request: in the part of
         the report and, for R@R, in the book of the complaints (the
         assistant writes its own there)."""
-        if not complaint or not is_complaints_book_on():
+        if not complaint or not is_collecting_complaints():
             return
         line = (f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_request} · {source} "
                 f"(request: \"{' '.join(self.request.split())}\"): {complaint}")
@@ -257,7 +257,7 @@ class RockAndRoll:
                 ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
         return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant,
-                                                         complaint=RR_COMPLAINT if is_complaints_book_on() else "")},
+                                                         complaint=RR_COMPLAINT if is_collecting_complaints() else "")},
                 {"role": "user", "content": "\n\n".join(ls_out)}]
 
     def chat(self, messages: list) -> str:

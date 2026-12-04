@@ -278,3 +278,40 @@ def test_session_heading_and_repeated_complaints(book_on):
     l_line = book.take_lines()
     # counted in its session, written again in another one
     assert len(l_line) == 3 and l_line[0].endswith("was not found. (×3)") and not l_line[2].endswith(")")
+
+
+def test_full_book_stops_the_collection(qapp, monkeypatch, book_on):
+    """A full book: nothing more is collected, the models are not asked to
+    complain, and the person is told once to send it now or to delete it."""
+    from PyQt5 import QtWidgets
+    from cryspy_editor.widgets import assistant_complaints
+    from cryspy_editor.widgets.ui_assistant import AssistantController
+    monkeypatch.setattr(assistant_complaints, "N_MAX_COMPLAINTS", 3)
+    book = ComplaintsBook()
+    for number in range(5):
+        book.add("AI Assistant", "refine", f"Complaint {number}.")
+    assert book.take_lines()[-1].endswith("Complaint 2.") and len(book.take_lines()) == 3
+    assert assistant_complaints.is_book_full() and not assistant_complaints.is_collecting_complaints()
+    assistant = make_assistant([reply(answer="Hi.")])
+    assistant.ask("hello there, how are you doing?", None)
+    assert COMPLAINT_RULE not in assistant.model.llm.l_messages[0][0]["content"]
+
+    main_window = QtWidgets.QMainWindow()
+    d_setup = {KEY_COMPLAINTS_BOOK: True}
+    controller = AssistantController(main_window, d_setup, lambda: True, lambda: None, lambda: None)
+    try:
+        l_told = []
+        controller.window.signal_book_full.connect(lambda: l_told.append(1))
+        controller.window.check_book_full()
+        controller.window.check_book_full()
+        assert l_told == [1]  # once
+        monkeypatch.setattr(controller, "ask_book_full", lambda: "send")
+        controller.on_book_full()
+        assert controller.complaints_dialog.isVisible() and has_book()
+        controller.complaints_dialog.close()
+        monkeypatch.setattr(controller, "ask_book_full", lambda: "delete")
+        controller.on_book_full()
+        assert not has_book() and d_setup[KEY_COMPLAINTS_BOOK] is False
+        assert not controller.complaints_dialog.check_book.isChecked()
+    finally:
+        controller.shutdown()

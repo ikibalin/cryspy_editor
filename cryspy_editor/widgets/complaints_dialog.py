@@ -14,6 +14,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     ComplaintsBook,
     DEVELOPER_EMAIL,
     form_mail_url,
+    is_book_full,
     is_complaints_book_on,
     read_book,
     set_complaints_book_on,
@@ -37,6 +38,8 @@ NOTHING_TO_SEND = "The book has no complaints yet: there is nothing to send."
 HINT_OFF = ("The book is off: nothing is collected. Switch it on to keep what makes the work of the AI agents "
             "hard and to send it to the developers of CrysPy.")
 HINT_ON = "The book is the file {path}. Correct it here before sending; it is saved when the window is closed."
+HINT_FULL = ("The book is full: nothing more is collected. Send it to the developers and clear it, or switch it "
+             "off to delete it. ")
 CHECK_TEXT = "Keep the book of complaints and suggestions (on this computer)"
 
 
@@ -86,7 +89,8 @@ class ComplaintsDialog(QtWidgets.QDialog):
         self.text_book.setEnabled(flag_on)
         self.button_send.setEnabled(flag_on)
         self.button_clear.setEnabled(flag_on)
-        self.label_hint.setText(HINT_ON.format(path=take_book_path()) if flag_on else HINT_OFF)
+        s_full = HINT_FULL if flag_on and is_book_full() else ""
+        self.label_hint.setText(s_full + HINT_ON.format(path=take_book_path()) if flag_on else HINT_OFF)
 
     def show_book(self):
         """Show the window; without a book, the explanation and the proposal
