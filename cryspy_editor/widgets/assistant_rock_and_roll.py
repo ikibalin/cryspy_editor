@@ -21,6 +21,7 @@ from typing import Optional
 from cryspy_editor.widgets.assistant_complaints import (
     SOURCE_ASSISTANT,
     ComplaintsBook,
+    form_context,
     is_complaints_book_on,
     take_complaint,
 )
@@ -224,7 +225,8 @@ class RockAndRoll:
                 f"(request: \"{' '.join(self.request.split())}\"): {complaint}")
         self.complaints = f"{self.complaints}\n{line}".strip()
         if source == RR_LABEL:
-            self.book.add(RR_LABEL, self.request, complaint)
+            self.book.add(RR_LABEL, self.request, complaint,
+                          form_context(getattr(self.model, "model_name", "model"), MODE_NAME))
 
     def form_messages(self, reply: Optional[dict]) -> list:
         """The prompt of R@R: its report (without the data of images), the

@@ -39,6 +39,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     SOURCE_ASSISTANT,
     ComplaintsBook,
     form_complaint_note,
+    form_context,
     is_complaints_book_on,
     take_complaint,
 )
@@ -857,6 +858,7 @@ class Assistant:
                                          request_en=request_en)
         answer = decision["answer"]
         l_action, l_done = [], []
+        l_tried = []  # every action done, also the failed ones corrected after, in order (book of complaints)
         flag_object_changed = False
         l_todo = decision["actions"]
         for i_retry in range(MAX_RETRIES + 1):
@@ -880,14 +882,13 @@ class Assistant:
                     l_action.append((action, arguments, result.start()))
                     break
                 flag_object_changed = flag_object_changed or flag_changed
+                l_tried.append((action, arguments, result))
                 if result.startswith("Error") and i_retry < MAX_RETRIES:  # corrected below
                     # the model may send the same call again: it is tried again
                     l_done.remove(key)
                     l_error.append((action, arguments, result))
                 else:
                     l_action.append((action, arguments, result))
-            # an action the model has to correct shows a part of CrysPy hard to use
-            self.complaints.add_failed_actions(question, l_error)
             if not l_error or self.dialog is not None:
                 break
             s_error = "\n".join(f"{action} {json.dumps(arguments, default=str)}: {result}"
@@ -941,7 +942,7 @@ class Assistant:
             text = answer if text == "" else f"{text}\n\n{answer}"
         if text == "":
             text = "No answer: try to ask in other words."
-        complaint = self.take_complaints(question, l_action, decision.get("complaint", ""))
+        complaint = self.take_complaints(question, l_tried, decision.get("complaint", ""))
         if complaint:
             text = f"{text}\n\n{form_complaint_note(complaint)}"
         self._remember(question, text)
@@ -950,14 +951,20 @@ class Assistant:
                 "complaint": complaint}
 
     def take_complaints(self, request: str, l_action: list, complaint: str) -> str:
-        """Write the failed actions of a request and the complaint of the
-        model into the book; the complaint shown with the reply ("" when
-        the person does not keep the book)."""
+        """Write the failed actions of a request (l_action: all actions in
+        their order, with the one that worked after the failed ones) and the
+        complaint of the model into the book; the complaint shown with the
+        reply ("" when the person does not keep the book)."""
         if not is_complaints_book_on():
             return ""
-        self.complaints.add_failed_actions(request, l_action)
+        if self.flag_rock_and_roll:
+            mode = "Rock and Roll"
+        else:
+            mode = "Plan" if self.flag_plan_mode else "Act"
+        context = form_context(self.model_name, mode)
+        self.complaints.add_attempts(request, l_action, context)
         if complaint:
-            self.complaints.add(f"{SOURCE_ASSISTANT} ({self.model_name})", request, complaint)
+            self.complaints.add(SOURCE_ASSISTANT, request, complaint, context)
         return complaint
 
     def run_command(self, name: str, text: str, question: str, cryspy_object,

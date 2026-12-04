@@ -9,8 +9,9 @@ the person can send it to the developers of CrysPy and CrysPy Editor:
   made a request hard: an action or a method it could not find, arguments
   or a syntax it did not understand, a result it could not use;
 - the program writes the actions that ended with an error, whatever the
-  model says about them (a model that tries an action several times shows
-  a part of CrysPy that is hard to use);
+  model says about them, with the action that worked after them ("tried
+  `a`, `b`; worked: `c`": the name or the description a model did not
+  find at once);
 - R@R complains (key "complaint" of its turn) about the replies of the AI
   Assistant that did not answer its request.
 
@@ -23,6 +24,11 @@ asked to complain, nothing is written and there is no file: switching it
 off deletes the book. "Send to the developers..." opens a letter in the
 mail program of the person, who sends it or not.
 
+The complaints of one session of the program with one model and one mode
+are under a heading with the versions of CrysPy and CrysPy Editor, the
+model and the mode, so that the developers can reproduce them; a complaint
+repeated in a session is counted ("(×3)") instead of written again.
+
 The book grows over the chats and the sessions of the program. The
 complaint of the assistant is shown with its reply (to the person, or to
 R@R in Rock and Roll); the command @complaints shows the book and where
@@ -31,6 +37,7 @@ complaints of its session in its part "Complaints and suggestions".
 """
 import json
 import os
+import re
 import time
 from typing import List, Optional
 
@@ -45,6 +52,10 @@ MAIL_SUBJECT = "CrysPy Editor: book of complaints and suggestions of the AI Assi
 N_MAX_MAIL_BODY = 1800  # characters of the book in the letter (mail programs cut longer links)
 SOURCE_ASSISTANT = "AI Assistant"
 SOURCE_PROGRAM = "failed action"
+RE_COUNT = re.compile(r" \(×(\d+)\)$")  # a complaint repeated in a session
+# the heading of the session written last by this process into each book: a new
+# session, model or mode starts a new heading
+_D_SESSION_HEADING = {}
 COMPLAINTS_COMMAND = "complaints"
 CLEAR_WORDS = ("clear", "очистить")
 N_MAX_COMPLAINT = 500  # characters of one complaint
@@ -145,13 +156,47 @@ def take_complaint(reply: Optional[dict]) -> str:
 
 def form_failed_action_text(action: str, arguments: dict, result: str) -> str:
     """One failed action: its name, arguments and the start of the error."""
-    s_arguments = json.dumps(arguments, default=str, ensure_ascii=False)
-    if len(s_arguments) > N_MAX_ARGUMENTS:
-        s_arguments = s_arguments[:N_MAX_ARGUMENTS - 3] + "..."
     s_error = " ".join(str(result).split())
     if len(s_error) > N_MAX_ERROR:
         s_error = s_error[:N_MAX_ERROR - 3] + "..."
-    return f"`{action}` {s_arguments}: {s_error}"
+    return f"{form_call_text(action, arguments)}: {s_error}"
+
+
+def form_call_text(action: str, arguments: dict) -> str:
+    s_arguments = json.dumps(arguments, default=str, ensure_ascii=False)
+    if len(s_arguments) > N_MAX_ARGUMENTS:
+        s_arguments = s_arguments[:N_MAX_ARGUMENTS - 3] + "..."
+    return f"`{action}` {s_arguments}"
+
+
+def form_attempts(l_action: list) -> List[str]:
+    """The failed actions of a request in their order, each group with the
+    action that worked after it: "tried `a` {...}: Error ...; worked: `b`
+    {...}" ("nothing worked" when no action did)."""
+    l_out, l_failed = [], []
+    for action, arguments, result in l_action:
+        if str(result).startswith("Error"):
+            l_failed.append(form_failed_action_text(action, arguments, result))
+        elif l_failed:
+            l_out.append(f"tried {'; '.join(l_failed)}; worked: {form_call_text(action, arguments)}")
+            l_failed = []
+    if l_failed:
+        l_out.append(f"tried {'; '.join(l_failed)}; nothing worked")
+    return l_out
+
+
+def form_context(model_name: str, mode: str) -> str:
+    """What a complaint depends on: the versions, the model, the mode."""
+    import cryspy
+    import cryspy_editor
+    return (f"CrysPy {getattr(cryspy, '__version__', '?')} · CrysPy Editor "
+            f"{getattr(cryspy_editor, '__version__', '?')} · model {model_name} · mode {mode}")
+
+
+def take_entry_key(line: str) -> str:
+    """A complaint without its time and its count: the same key is the same
+    complaint."""
+    return RE_COUNT.sub("", line.split(" · ", 1)[-1])
 
 
 def form_entry_line(time_text: str, source: str, request: str, text: str) -> str:
@@ -173,31 +218,54 @@ class ComplaintsBook:
         self.path = take_book_path() if path is None else path
         self.l_entry: List[str] = []
 
-    def add(self, source: str, request: str, text: str) -> str:
-        """Write a complaint; the line written ("" for an empty text). A
-        file that cannot be written leaves the complaint in l_entry only."""
+    def add(self, source: str, request: str, text: str, context: str = "") -> str:
+        """Write a complaint under the heading of the session of context
+        (form_context), or count it when the session has it already; the
+        line written ("" for an empty text). A file that cannot be written
+        leaves the complaint in l_entry only."""
         text = " ".join(str(text).split())
         if not text or not is_complaints_book_on():
             return ""
         line = form_entry_line(time.strftime("%Y-%m-%d %H:%M"), source, " ".join(str(request).split()), text)
         self.l_entry.append(line)
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            flag_new = not os.path.isfile(self.path)
-            with open(self.path, "a", encoding="utf-8") as fid:
-                if flag_new:
-                    fid.write(f"{BOOK_HEADING}\n\n")
-                fid.write(line + "\n")
+            self.write_line(line, context)
         except OSError:
             pass
         return line
 
-    def add_failed_actions(self, request: str, l_action: list):
-        """The actions of a request that ended with an error: (action,
-        arguments, result) with the result starting with "Error"."""
-        for action, arguments, result in l_action:
-            if str(result).startswith("Error"):
-                self.add(SOURCE_PROGRAM, request, form_failed_action_text(action, arguments, result))
+    def write_line(self, line: str, context: str):
+        l_line = read_book().split("\n") if os.path.isfile(self.path) else []
+        while l_line and l_line[-1] == "":
+            l_line.pop()
+        if not l_line:
+            l_line = [BOOK_HEADING]
+        heading = _D_SESSION_HEADING.get(self.path, "")
+        if context and (context not in heading or heading not in l_line):
+            heading = f"## {time.strftime('%Y-%m-%d %H:%M')} · {context}"
+            _D_SESSION_HEADING[self.path] = heading
+            l_line.extend(["", heading, ""])
+        # the complaints of the session (after its heading) are counted
+        i_start = l_line.index(heading) + 1 if heading in l_line else 0
+        key = take_entry_key(line)
+        for i_line in range(i_start, len(l_line)):
+            if l_line[i_line].startswith("- ") and take_entry_key(l_line[i_line]) == key:
+                match = RE_COUNT.search(l_line[i_line])
+                n_count = int(match.group(1)) + 1 if match else 2
+                l_line[i_line] = f"{RE_COUNT.sub('', l_line[i_line])} (×{n_count})"
+                break
+        else:
+            l_line.append(line)
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as fid:
+            fid.write("\n".join(l_line) + "\n")
+
+    def add_attempts(self, request: str, l_action: list, context: str = ""):
+        """The failed actions of a request (action, arguments, result: an
+        error starts with "Error"), in order, with the action that worked
+        after them (form_attempts)."""
+        for text in form_attempts(l_action):
+            self.add(SOURCE_PROGRAM, request, text, context)
 
     def take_lines(self) -> List[str]:
         """The complaints in the file."""

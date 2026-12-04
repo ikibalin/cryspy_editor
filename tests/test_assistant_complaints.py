@@ -17,6 +17,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     BOOK_HEADING,
     DEVELOPER_EMAIL,
     KEY_COMPLAINTS_BOOK,
+    form_attempts,
     form_mail_url,
     has_book,
     read_book,
@@ -84,7 +85,10 @@ def test_assistant_complains_with_its_reply(book_on):
     assert result["complaint"] == COMPLAINT
     assert result["text"].endswith(f"{COMPLAINT_LABEL}: {COMPLAINT}")
     l_line = assistant.complaints.take_lines()
-    assert len(l_line) == 1 and "AI Assistant (fake.gguf)" in l_line[0] and "which parameters" in l_line[0]
+    assert len(l_line) == 1 and "· AI Assistant (request: \"which parameters" in l_line[0]
+    # the heading of the session: the versions, the model and the mode, to reproduce it
+    heading = next(line for line in read_book().split("\n") if line.startswith("## "))
+    assert f"CrysPy {cryspy.__version__}" in heading and "model fake.gguf · mode Act" in heading
 
 
 def test_failed_actions_are_written_whatever_the_model_says(book_on):
@@ -99,7 +103,9 @@ def test_failed_actions_are_written_whatever_the_model_says(book_on):
     assert float(obj.items[0].cell.length_b) == 6. and "complaint" not in result["text"].lower()
     l_line = assistant.complaints.take_lines()
     assert len(l_line) == 1 and SOURCE_PROGRAM in l_line[0] and '"nothing"' in l_line[0]
-    assert "Error" in l_line[0]
+    # the failure with the action that worked after it
+    assert "tried `set_parameter`" in l_line[0] and "Error" in l_line[0]
+    assert l_line[0].endswith('worked: `set_parameter` {"path": "cell.length_b", "value": 6}')
 
 
 def test_agent_loop_complains_and_writes_failed_steps(book_on):
@@ -244,3 +250,31 @@ def test_window_corrects_and_deletes_the_book(qapp, monkeypatch, book_on):
     dialog.check_book.setChecked(False)
     assert not has_book() and d_setup[KEY_COMPLAINTS_BOOK] is False
     assert take_settings()[KEY_COMPLAINTS_BOOK] is False and dialog.text_book.toPlainText() == ""
+
+
+def test_attempts_of_a_request():
+    l_action = [("refine_parameters", {"pattern": "wavelength"}, "Error: nothing matches"),
+                ("set_parameter", {"path": "lambda"}, "Error: no parameter lambda"),
+                ("list_parameters", {}, "pd.setup.wavelength 0.84"),
+                ("refine", {}, "Error: no refined parameter")]
+    l_text = form_attempts(l_action)
+    assert l_text[0].startswith("tried `refine_parameters` {\"pattern\": \"wavelength\"}: Error: nothing matches; "
+                                "`set_parameter`")
+    assert l_text[0].endswith("worked: `list_parameters` {}")
+    assert l_text[1] == "tried `refine` {}: Error: no refined parameter; nothing worked"
+    assert form_attempts([("calculate", {}, "chi_sq/n = 2.1")]) == []
+
+
+def test_session_heading_and_repeated_complaints(book_on):
+    book = ComplaintsBook()
+    for _ in range(3):
+        book.add("AI Assistant", "refine", "The action refine_one_by_one was not found.", "model a · mode Act")
+    book.add("AI Assistant", "refine", "Another complaint.", "model a · mode Act")
+    book.add("AI Assistant", "refine", "The action refine_one_by_one was not found.", "model b · mode Rock and Roll")
+    l_text = read_book().split("\n")
+    l_heading = [line for line in l_text if line.startswith("## ")]
+    assert len(l_heading) == 2 and l_heading[0].endswith("model a · mode Act")
+    assert l_heading[1].endswith("model b · mode Rock and Roll")
+    l_line = book.take_lines()
+    # counted in its session, written again in another one
+    assert len(l_line) == 3 and l_line[0].endswith("was not found. (×3)") and not l_line[2].endswith(")")
