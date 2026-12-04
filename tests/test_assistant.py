@@ -292,7 +292,7 @@ def test_assistant_is_a_window_of_its_own(qapp):
         menu = controller.init_menu(main_window.menuBar())
         assert [action.text() for action in menu.actions() if not action.isSeparator()] == \
             ["Load model (GGUF file or Ollama)...", "Show assistant", "Unload model", "CookBook...", "Documents...",
-             "Book of complaints and suggestions", "Send the book of complaints to the developers..."]
+             "Book of complaints and suggestions..."]
         window = controller.window
         assert window.windowTitle() == "AI Assistant / CrysPy Editor"
         assert window.windowFlags() & QtCore.Qt.Window

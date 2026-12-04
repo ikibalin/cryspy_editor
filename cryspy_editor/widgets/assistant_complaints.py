@@ -16,10 +16,12 @@ the person can send it to the developers of CrysPy and CrysPy Editor:
 
 The book is a collection of information about the work of the person:
 it is kept only with the consent of the person, the setting
-"complaints_book" (menu AI assistant > Book of complaints and suggestions,
-off by default). While it is off, the models are not asked to complain and
-nothing is written. "Send the book to the developers" opens a letter in
-the mail program of the person, who sends it or not.
+"complaints_book" (off by default), given in the window of the menu AI
+assistant > Book of complaints and suggestions (complaints_dialog), where
+the person reads and corrects the book. While it is off, the models are not
+asked to complain, nothing is written and there is no file: switching it
+off deletes the book. "Send to the developers..." opens a letter in the
+mail program of the person, who sends it or not.
 
 The book grows over the chats and the sessions of the program. The
 complaint of the assistant is shown with its reply (to the person, or to
@@ -60,13 +62,13 @@ EMPTY_BOOK = "The book of complaints is empty: no action failed and no agent com
 BOOK_INTRO = ("The book of complaints and suggestions of the AI Assistant (the last {n} of {n_all}). Send the file "
               "{path} to the developers of CrysPy: it helps them to make the library and the assistant clearer. "
               "\"@complaints clear\" empties it.")
-BOOK_CLEARED = "The book of complaints is empty now ({path})."
+BOOK_CLEARED = "The book of complaints is empty now: only its heading is left ({path})."
 BOOK_OFF = ("The book of complaints and suggestions is off: switch it on in the menu AI assistant > Book of "
             "complaints and suggestions to keep what makes the work of the AI agents hard and send it to the "
             "developers.")
 MAIL_INTRO = ("Hello! Here is the book of complaints and suggestions of the AI Assistant of CrysPy Editor{s_cut}. "
               "The whole book is the file {path}.")
-MAIL_CUT = " (its last complaints)"
+MAIL_CUT = " (its end)"
 
 
 def is_complaints_book_on() -> bool:
@@ -75,18 +77,56 @@ def is_complaints_book_on() -> bool:
 
 
 def form_mail_url(book_text: str, path: str) -> str:
-    """mailto: link of a letter to the developers with the end of the book
-    (the whole book is the file: a link is cut by the mail programs)."""
-    l_line = [line for line in book_text.split("\n") if line.startswith("- ")]
-    l_body, n_char = [], 0
-    for line in reversed(l_line):
-        if n_char + len(line) > N_MAX_MAIL_BODY and l_body:
-            break
-        l_body.insert(0, line[:N_MAX_MAIL_BODY])
-        n_char += len(line) + 1
-    s_cut = MAIL_CUT if len(l_body) < len(l_line) else ""
-    body = "\n".join([MAIL_INTRO.format(s_cut=s_cut, path=path), ""] + l_body)
+    """mailto: link of a letter to the developers with the book as the
+    person corrected it, or its end from the start of a line (a link is cut
+    by the mail programs; the whole book is the file)."""
+    text = book_text.replace(BOOK_HEADING, "", 1).strip()
+    s_cut = ""
+    if len(text) > N_MAX_MAIL_BODY:
+        text = text[-N_MAX_MAIL_BODY:]
+        text = text[text.find("\n") + 1:] if "\n" in text else text
+        s_cut = MAIL_CUT
+    body = f"{MAIL_INTRO.format(s_cut=s_cut, path=path)}\n\n{text}"
     return f"mailto:{DEVELOPER_EMAIL}?subject={quote(MAIL_SUBJECT)}&body={quote(body)}"
+
+
+def has_book() -> bool:
+    """The file of the book exists (the person agreed to keep it)."""
+    return os.path.isfile(take_book_path())
+
+
+def read_book() -> str:
+    """The text of the book; "" without its file."""
+    try:
+        with open(take_book_path(), encoding="utf-8") as fid:
+            return fid.read()
+    except OSError:
+        return ""
+
+
+def write_book(text: str):
+    """Write the book as the person corrected it."""
+    path = take_book_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fid:
+        fid.write(text if text.endswith("\n") or text == "" else text + "\n")
+
+
+def set_complaints_book_on(flag: bool, d_setup: Optional[dict] = None):
+    """The consent of the person: on creates the book; off deletes it and
+    the program is as by default. d_setup: the settings of the window when
+    they are another dictionary."""
+    for d_settings in (take_settings(), d_setup):
+        if d_settings is not None:
+            d_settings[KEY_COMPLAINTS_BOOK] = bool(flag)
+    if flag:
+        if not has_book():
+            write_book(f"{BOOK_HEADING}\n\n")
+    else:
+        try:
+            os.remove(take_book_path())
+        except OSError:
+            pass
 
 
 def take_book_path() -> str:
@@ -168,10 +208,11 @@ class ComplaintsBook:
             return []
 
     def clear(self) -> str:
-        try:
-            os.remove(self.path)
-        except OSError:
-            pass
+        """Only the heading is left (the book itself is deleted when the
+        person switches it off)."""
+        if os.path.isfile(self.path):
+            with open(self.path, "w", encoding="utf-8") as fid:
+                fid.write(f"{BOOK_HEADING}\n\n")
         self.l_entry = []
         return BOOK_CLEARED.format(path=self.path)
 

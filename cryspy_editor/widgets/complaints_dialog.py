@@ -1,0 +1,175 @@
+"""Window "AI assistant: book of complaints and suggestions": the book of
+what made the work of the AI agents hard (assistant_complaints), the
+consent of the person to keep it, the correction of its text and the
+letter to the developers.
+
+Without the consent (by default) there is no book: the window explains
+what it is and proposes to keep it. Taking the consent back deletes the
+book from the computer.
+"""
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+from cryspy_editor.widgets.assistant_complaints import (
+    BOOK_HEADING,
+    ComplaintsBook,
+    DEVELOPER_EMAIL,
+    form_mail_url,
+    is_complaints_book_on,
+    read_book,
+    set_complaints_book_on,
+    take_book_path,
+    write_book,
+)
+
+WINDOW_TITLE = "AI assistant: book of complaints and suggestions"
+BOOK_CONSENT = (
+    "Keep the book of complaints and suggestions of the AI Assistant?\n\n"
+    "What makes the work of the AI agents hard is written on this computer to the file\n{path}:\n"
+    "the actions of the assistant that failed (with their arguments), the complaints of the assistant "
+    "about CrysPy and of R@R about the assistant, with your requests.\n\n"
+    "You read and correct the book in this window. Nothing is sent by itself: \"Send to the "
+    "developers...\" opens a letter in your mail program that you read and send or not. Switching "
+    "the book off deletes it from this computer.")
+BOOK_DELETE = "Delete the book of complaints and suggestions from this computer?"
+BOOK_CLEAR = "Delete all complaints of the book? Only its heading is left."
+BOOK_NO_MAIL = f"No mail program could be opened. Send the file {{path}} to {DEVELOPER_EMAIL}, please."
+NOTHING_TO_SEND = "The book has no complaints yet: there is nothing to send."
+HINT_OFF = ("The book is off: nothing is collected. Switch it on to keep what makes the work of the AI agents "
+            "hard and to send it to the developers of CrysPy.")
+HINT_ON = "The book is the file {path}. Correct it here before sending; it is saved when the window is closed."
+CHECK_TEXT = "Keep the book of complaints and suggestions (on this computer)"
+
+
+class ComplaintsDialog(QtWidgets.QDialog):
+    """d_setup and save_settings: the settings of the program."""
+
+    def __init__(self, d_setup: dict, save_settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(WINDOW_TITLE)
+        self.d_setup = d_setup
+        self.save_settings = save_settings
+        self.check_book = QtWidgets.QCheckBox(CHECK_TEXT)
+        self.check_book.setChecked(is_complaints_book_on())  # the setting read by the assistant
+        self.check_book.toggled.connect(self.set_book)
+        self.label_hint = QtWidgets.QLabel()
+        self.label_hint.setWordWrap(True)
+        self.text_book = QtWidgets.QPlainTextEdit()
+        self.button_send = QtWidgets.QPushButton("Send to the developers...")
+        self.button_send.setToolTip(f"A letter to {DEVELOPER_EMAIL} with the book, opened in your mail program")
+        self.button_send.clicked.connect(self.send_book)
+        self.button_clear = QtWidgets.QPushButton("Clear")
+        self.button_clear.setToolTip("Delete all complaints, only the heading of the book is left")
+        self.button_clear.clicked.connect(self.clear_book)
+        button_close = QtWidgets.QPushButton("Close")
+        button_close.clicked.connect(self.close)
+        layout_buttons = QtWidgets.QHBoxLayout()
+        layout_buttons.addWidget(self.button_send)
+        layout_buttons.addWidget(self.button_clear)
+        layout_buttons.addStretch(1)
+        layout_buttons.addWidget(button_close)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(self.check_book)
+        layout.addWidget(self.label_hint)
+        layout.addWidget(self.text_book, 1)
+        layout.addLayout(layout_buttons)
+        self.resize(760, 520)
+        self.load_book()
+
+    def is_on(self) -> bool:
+        return self.check_book.isChecked()
+
+    def load_book(self):
+        """The text of the book and the state of the window by the consent."""
+        flag_on = self.is_on()
+        self.text_loaded = read_book() if flag_on else ""  # the corrections of the person are the difference
+        self.text_book.setPlainText(self.text_loaded)
+        self.text_book.setEnabled(flag_on)
+        self.button_send.setEnabled(flag_on)
+        self.button_clear.setEnabled(flag_on)
+        self.label_hint.setText(HINT_ON.format(path=take_book_path()) if flag_on else HINT_OFF)
+
+    def show_book(self):
+        """Show the window; without a book, the explanation and the proposal
+        to keep it come over it."""
+        self.load_book()
+        self.show()
+        self.raise_()
+        if not self.is_on():
+            QtCore.QTimer.singleShot(0, self.propose_book)
+
+    def propose_book(self):
+        if not self.is_on() and self.ask_consent():
+            self.set_check(True)
+            self.apply_consent(True)
+
+    def ask_consent(self) -> bool:
+        answer = QtWidgets.QMessageBox.question(
+            self, WINDOW_TITLE, BOOK_CONSENT.format(path=take_book_path()),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        return answer == QtWidgets.QMessageBox.Yes
+
+    def set_check(self, flag: bool):
+        self.check_book.blockSignals(True)
+        self.check_book.setChecked(flag)
+        self.check_book.blockSignals(False)
+
+    def set_book(self, flag: bool):
+        """The consent given (the book is created) or taken back (the book
+        is deleted and the program is as by default)."""
+        if flag and not self.ask_consent():
+            self.set_check(False)
+            return
+        if not flag and self.has_complaints() and QtWidgets.QMessageBox.question(
+                self, WINDOW_TITLE, BOOK_DELETE, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+            self.set_check(True)
+            return
+        self.apply_consent(flag)
+
+    def apply_consent(self, flag: bool):
+        set_complaints_book_on(flag, self.d_setup)
+        self.save_settings()
+        self.load_book()
+
+    def clear_book(self):
+        """All complaints deleted (a model wrote many useless ones): only the
+        heading is left."""
+        if QtWidgets.QMessageBox.question(
+                self, WINDOW_TITLE, BOOK_CLEAR, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+            return
+        ComplaintsBook().clear()
+        self.load_book()
+
+    def has_complaints(self) -> bool:
+        return self.text_book.toPlainText().replace(BOOK_HEADING, "").strip() != ""
+
+    def save_edits(self):
+        """The corrections of the person are written to the book, with the
+        complaints the agents added meanwhile (the window may stay open
+        during a chat)."""
+        text = self.text_book.toPlainText()
+        if not self.is_on() or text.strip() == self.text_loaded.strip():
+            return
+        l_loaded = self.text_loaded.split("\n")
+        l_new = [line for line in read_book().split("\n") if line.strip() and line not in l_loaded]
+        if l_new:
+            text = "\n".join([text.rstrip("\n")] + l_new)
+        write_book(text)
+        self.text_loaded = read_book()
+
+    def send_book(self):
+        """A letter to the developers with the book (or its end) in the mail
+        program of the person, who sends it."""
+        self.save_edits()
+        if not self.has_complaints():
+            QtWidgets.QMessageBox.information(self, WINDOW_TITLE, NOTHING_TO_SEND)
+            return
+        url = form_mail_url(self.text_book.toPlainText(), take_book_path())
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
+            QtWidgets.QMessageBox.information(self, WINDOW_TITLE, BOOK_NO_MAIL.format(path=take_book_path()))
+
+    def hideEvent(self, event):
+        """Saved however the window is closed (Close, the cross, Escape)."""
+        self.save_edits()
+        super().hideEvent(event)

@@ -14,9 +14,12 @@ from cryspy_editor.settings import take_settings
 from cryspy_editor.widgets.assistant_complaints import (
     BOOK_FILE_NAME,
     BOOK_OFF,
+    BOOK_HEADING,
     DEVELOPER_EMAIL,
     KEY_COMPLAINTS_BOOK,
     form_mail_url,
+    has_book,
+    read_book,
     COMPLAINT_LABEL,
     COMPLAINT_RULE,
     EMPTY_BOOK,
@@ -56,7 +59,8 @@ def test_book_is_a_file_next_to_the_settings(settings_dir, book_on):
     text = ComplaintsBook().run_command("")
     assert book.path in text and "set the wavelength" in text and COMPLAINT in text
     assert ComplaintsBook().run_command("clear").startswith("The book of complaints is empty")
-    assert not os.path.isfile(book.path) and ComplaintsBook().form_text() == EMPTY_BOOK
+    # only the heading is left
+    assert read_book().strip() == BOOK_HEADING and ComplaintsBook().form_text() == EMPTY_BOOK
 
 
 def test_complaint_of_a_reply():
@@ -177,32 +181,66 @@ def test_letter_to_the_developers(book_on):
     book = ComplaintsBook()
     for number in range(40):
         book.add("failed action", f"request {number}", f"`refine` {{}}: Error number {number} " + "x" * 60)
-    url = urlparse(form_mail_url(book.form_text(n_max=40), book.path))
+    url = urlparse(form_mail_url(read_book(), book.path))
     assert url.scheme == "mailto" and url.path == DEVELOPER_EMAIL
     d_query = parse_qs(url.query)
     body = d_query["body"][0]
     assert "book of complaints" in d_query["subject"][0]
-    # the end of the book: the last complaints and the file of the whole book
+    # the end of the book from the start of a line, and the file of the whole book
     assert "Error number 39" in body and "Error number 0 " not in body and book.path in body
-    assert "(its last complaints)" in body and len(body) < 2500
+    assert "(its end)" in body and "\n- " in body and len(body) < 2500
+    short = parse_qs(urlparse(form_mail_url(f"{BOOK_HEADING}\n\n- one complaint\n", book.path)).query)["body"][0]
+    assert short.endswith("- one complaint") and "(its end)" not in short and BOOK_HEADING not in short
 
 
-def test_consent_in_the_menu(qapp, monkeypatch):
+def make_dialog(qapp, monkeypatch, answer):
+    """The window of the book; answer: the reply of the person to the
+    questions (Yes or No)."""
     from PyQt5 import QtWidgets
-    from cryspy_editor.widgets.ui_assistant import AssistantController
-    main_window = QtWidgets.QMainWindow()
+    from cryspy_editor.widgets.complaints_dialog import ComplaintsDialog
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: answer)
     d_setup = {}
-    controller = AssistantController(main_window, d_setup, lambda: True, lambda: None, lambda: None)
-    try:
-        controller.init_menu(main_window.menuBar())
-        assert not controller.action_complaints.isChecked()
-        monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.No)
-        controller.action_complaints.setChecked(True)  # the person does not agree
-        assert not controller.action_complaints.isChecked() and not d_setup.get(KEY_COMPLAINTS_BOOK)
-        monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.Yes)
-        controller.action_complaints.setChecked(True)
-        assert d_setup[KEY_COMPLAINTS_BOOK] is True and take_settings()[KEY_COMPLAINTS_BOOK] is True
-        controller.action_complaints.setChecked(False)
-        assert d_setup[KEY_COMPLAINTS_BOOK] is False and take_settings()[KEY_COMPLAINTS_BOOK] is False
-    finally:
-        controller.shutdown()
+    return ComplaintsDialog(d_setup, lambda: True), d_setup
+
+
+def test_window_proposes_the_book_without_one(qapp, monkeypatch):
+    from PyQt5 import QtWidgets
+    dialog, d_setup = make_dialog(qapp, monkeypatch, QtWidgets.QMessageBox.No)
+    dialog.propose_book()  # shown over the window when it opens without a book
+    assert not dialog.check_book.isChecked() and not dialog.text_book.isEnabled()
+    assert not has_book() and not take_settings().get(KEY_COMPLAINTS_BOOK)
+    dialog.check_book.setChecked(True)  # the check box asks the consent too
+    assert not dialog.check_book.isChecked() and not has_book()
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.Yes)
+    dialog.propose_book()
+    assert dialog.check_book.isChecked() and has_book() and dialog.text_book.isEnabled()
+    assert d_setup[KEY_COMPLAINTS_BOOK] is True and take_settings()[KEY_COMPLAINTS_BOOK] is True
+    dialog.close()
+
+
+def test_window_corrects_and_deletes_the_book(qapp, monkeypatch, book_on):
+    from PyQt5 import QtWidgets
+    ComplaintsBook().add("R@R", "Refine the scale.", "The reply did not refine anything.")
+    dialog, d_setup = make_dialog(qapp, monkeypatch, QtWidgets.QMessageBox.Yes)
+    assert dialog.check_book.isChecked() and "did not refine anything" in dialog.text_book.toPlainText()
+    dialog.show()
+    # the person corrects the book: saved when the window is closed
+    dialog.text_book.setPlainText(dialog.text_book.toPlainText().replace("anything", "the scale"))
+    ComplaintsBook().add("AI Assistant", "Refine.", "A complaint written while the window is open.")
+    dialog.close()
+    assert "did not refine the scale" in read_book() and "did not refine anything" not in read_book()
+    assert "written while the window is open" in read_book()
+    dialog.show()
+    # Clear: only the heading is left
+    dialog.clear_book()
+    assert read_book().strip() == BOOK_HEADING and dialog.text_book.toPlainText().strip() == BOOK_HEADING
+    ComplaintsBook().add("R@R", "Refine the scale.", "The reply did not refine the scale.")
+    dialog.load_book()
+    l_url = []
+    monkeypatch.setattr("PyQt5.QtGui.QDesktopServices.openUrl", lambda url: l_url.append(url.toString()) or True)
+    dialog.send_book()
+    assert l_url and l_url[0].startswith(f"mailto:{DEVELOPER_EMAIL}")
+    # switched off: the book is deleted and all is as by default
+    dialog.check_book.setChecked(False)
+    assert not has_book() and d_setup[KEY_COMPLAINTS_BOOK] is False
+    assert take_settings()[KEY_COMPLAINTS_BOOK] is False and dialog.text_book.toPlainText() == ""
