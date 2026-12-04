@@ -7,7 +7,12 @@ Without the consent (by default) there is no book: the window explains
 what it is and proposes to keep it. Taking the consent back deletes the
 book from the computer.
 """
+import traceback
+from typing import Callable, Optional
+
 from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import QObject, QThread, pyqtSignal
+from cryspy_editor import error_guard
 
 from cryspy_editor.widgets.assistant_complaints import (
     BOOK_HEADING,
@@ -18,6 +23,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     is_complaints_book_on,
     read_book,
     set_complaints_book_on,
+    summarize_book,
     take_book_path,
     write_book,
 )
@@ -41,13 +47,41 @@ HINT_ON = "The book is the file {path}. Correct it here before sending; it is sa
 HINT_FULL = ("The book is full: nothing more is collected. Send it to the developers and clear it, or switch it "
              "off to delete it. ")
 CHECK_TEXT = "Keep the book of complaints and suggestions (on this computer)"
+SUMMARY_TIP = ("The loaded model rewrites the book as a short report for debugging CrysPy and CrysPy Editor, "
+               "without personal information; Ctrl+Z returns the book before the window is closed.")
+NO_MODEL = "Load a model (menu AI assistant) to summarize the book."
+SUMMARY_WORKING = "The model summarizes the book..."
+
+
+class SummaryWorker(QObject):
+    """summarize_book in a background thread."""
+
+    finished = pyqtSignal(str)
+    error = pyqtSignal(str)
+
+    def __init__(self, model, text: str):
+        super().__init__()
+        self.model, self.text = model, text
+
+    def run(self):
+        try:
+            self.finished.emit(summarize_book(self.model, self.text))
+        except BaseException as e:  # noqa: BLE001 - the thread must end with a signal
+            traceback.print_exc()
+            self.error.emit(f"{type(e).__name__}: {e}")
 
 
 class ComplaintsDialog(QtWidgets.QDialog):
-    """d_setup and save_settings: the settings of the program."""
+    summary_running = pyqtSignal(bool)  # the model is used by the summary: the chat waits
 
-    def __init__(self, d_setup: dict, save_settings, parent=None):
+    """d_setup and save_settings: the settings of the program; take_model()
+    -> (the loaded model or None, the reason why there is none) for
+    "Summarize by AI"."""
+
+    def __init__(self, d_setup: dict, save_settings, parent=None, take_model: Optional[Callable] = None):
         super().__init__(parent)
+        self.take_model = take_model
+        self.thread, self.worker = None, None
         self.setWindowTitle(WINDOW_TITLE)
         self.d_setup = d_setup
         self.save_settings = save_settings
@@ -60,6 +94,9 @@ class ComplaintsDialog(QtWidgets.QDialog):
         self.button_send = QtWidgets.QPushButton("Send to the developers...")
         self.button_send.setToolTip(f"A letter to {DEVELOPER_EMAIL} with the book, opened in your mail program")
         self.button_send.clicked.connect(self.send_book)
+        self.button_summary = QtWidgets.QPushButton("Summarize by AI")
+        self.button_summary.setToolTip(SUMMARY_TIP)
+        self.button_summary.clicked.connect(self.summarize)
         self.button_clear = QtWidgets.QPushButton("Clear")
         self.button_clear.setToolTip("Delete all complaints, only the heading of the book is left")
         self.button_clear.clicked.connect(self.clear_book)
@@ -67,6 +104,7 @@ class ComplaintsDialog(QtWidgets.QDialog):
         button_close.clicked.connect(self.close)
         layout_buttons = QtWidgets.QHBoxLayout()
         layout_buttons.addWidget(self.button_send)
+        layout_buttons.addWidget(self.button_summary)
         layout_buttons.addWidget(self.button_clear)
         layout_buttons.addStretch(1)
         layout_buttons.addWidget(button_close)
@@ -89,8 +127,8 @@ class ComplaintsDialog(QtWidgets.QDialog):
         self.text_book.setEnabled(flag_on)
         self.button_send.setEnabled(flag_on)
         self.button_clear.setEnabled(flag_on)
-        s_full = HINT_FULL if flag_on and is_book_full() else ""
-        self.label_hint.setText(s_full + HINT_ON.format(path=take_book_path()) if flag_on else HINT_OFF)
+        self.button_summary.setEnabled(flag_on and self.thread is None)
+        self.load_hint()
 
     def show_book(self):
         """Show the window; without a book, the explanation and the proposal
@@ -144,6 +182,55 @@ class ComplaintsDialog(QtWidgets.QDialog):
             return
         ComplaintsBook().clear()
         self.load_book()
+
+    def summarize(self):
+        """The book rewritten by the loaded model, in the text field (the
+        person reads it, Ctrl+Z returns the book; it is saved on closing)."""
+        model, reason = self.take_model() if self.take_model is not None else (None, NO_MODEL)
+        if model is None:
+            QtWidgets.QMessageBox.information(self, WINDOW_TITLE, reason or NO_MODEL)
+            return
+        if not self.has_complaints():
+            QtWidgets.QMessageBox.information(self, WINDOW_TITLE, NOTHING_TO_SEND)
+            return
+        self.button_summary.setEnabled(False)
+        self.text_book.setReadOnly(True)
+        self.label_hint.setText(SUMMARY_WORKING)
+        self.worker = SummaryWorker(model, self.text_book.toPlainText())
+        self.thread = QThread()
+        error_guard.prepare_thread(self.thread)
+        self.worker.moveToThread(self.thread)
+        self.thread.started.connect(self.worker.run)
+        self.worker.finished.connect(self.on_summary)
+        self.worker.error.connect(self.on_summary_error)
+        self.summary_running.emit(True)
+        self.thread.start()
+
+    def _end_thread(self):
+        self.thread.quit()
+        self.thread.wait()
+        self.thread, self.worker = None, None
+        self.summary_running.emit(False)
+        self.text_book.setReadOnly(False)
+        self.button_summary.setEnabled(self.is_on())
+
+    def on_summary(self, text: str):
+        self._end_thread()
+        cursor = self.text_book.textCursor()  # as an edit: Ctrl+Z returns the book
+        cursor.select(QtGui.QTextCursor.Document)
+        cursor.insertText(text)
+        self.label_hint.setText(HINT_ON.format(path=take_book_path()))
+        if not self.isVisible():  # closed while the model worked
+            self.save_edits()
+
+    def on_summary_error(self, msg: str):
+        self._end_thread()
+        self.load_hint()
+        QtWidgets.QMessageBox.warning(self, WINDOW_TITLE, f"The summary failed: {msg}")
+
+    def load_hint(self):
+        s_full = HINT_FULL if self.is_on() and is_book_full() else ""
+        self.label_hint.setText(s_full + HINT_ON.format(path=take_book_path()) if self.is_on() else HINT_OFF)
 
     def has_complaints(self) -> bool:
         return self.text_book.toPlainText().replace(BOOK_HEADING, "").strip() != ""

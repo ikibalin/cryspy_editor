@@ -30,7 +30,9 @@ model and the mode, so that the developers can reproduce them; a complaint
 repeated in a session is counted ("(×3)") instead of written again. A book
 of N_MAX_COMPLAINTS complaints is full: nothing more is collected until the
 person sends and clears it, or deletes it (the window of the assistant asks
-once, signal_book_full).
+once, signal_book_full). "Summarize by AI" (summarize_book) rewrites the
+book with the loaded model as a short report for debugging, without
+personal information.
 
 The book grows over the chats and the sessions of the program. The
 complaint of the assistant is shown with its reply (to the person, or to
@@ -142,6 +144,47 @@ def set_complaints_book_on(flag: bool, d_setup: Optional[dict] = None):
             os.remove(take_book_path())
         except OSError:
             pass
+
+
+N_MAX_SUMMARY_INPUT = 12000  # characters of the book given to the model (its end), for small contexts
+SUMMARY_TITLE = f"{BOOK_HEADING} (summary by AI)"
+SUMMARY_PROMPT = """You prepare a book of complaints of the AI agents of CrysPy Editor (a program for
+crystallographic analysis with the library CrysPy) for its developers. Rewrite it as a short report in
+Markdown that helps them to debug and improve CrysPy and CrysPy Editor:
+- keep the headings of the sessions as they are (versions of CrysPy and CrysPy Editor, model, mode);
+- group the complaints by the action, method or part of the program they concern; for each group give
+  what the agent looked for, what failed (the names of the actions, the arguments and the errors as they
+  are written), what worked after it, how often it happened, and a suggestion (a clearer name or
+  description, a missing action, a better error);
+- drop the complaints that are only a weak model being wrong, and the repeats;
+- remove everything personal or not needed for debugging: the words of the requests beyond what the
+  action needs, names of files, folders, samples and data blocks, numbers of the data of the person,
+  names of people, places, addresses.
+Respond with the report only, without a heading of the whole book."""
+RE_PATH = re.compile(r"(?:[A-Za-z]:\\|/(?:Users|home|private|tmp|var|mnt|Volumes)/)[^\s\"'`)]*")
+RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+def hide_personal(text: str) -> str:
+    """Paths of files and e-mail addresses replaced by <path>, <e-mail>
+    (before the model sees the book: a small model may keep them)."""
+    return RE_EMAIL.sub("<e-mail>", RE_PATH.sub("<path>", text))
+
+
+def form_summary_messages(book_text: str) -> list:
+    text = hide_personal(book_text.replace(BOOK_HEADING, "", 1)).strip()
+    if len(text) > N_MAX_SUMMARY_INPUT:  # the end of the book, from the start of a line
+        text = text[-N_MAX_SUMMARY_INPUT:]
+        text = text[text.find("\n") + 1:]
+    return [{"role": "system", "content": SUMMARY_PROMPT},
+            {"role": "user", "content": f"The book of complaints:\n\n{text}"}]
+
+
+def summarize_book(model, book_text: str) -> str:
+    """The book rewritten by the model (an object with chat(messages)) as
+    a short report for the developers, without personal information."""
+    summary = hide_personal(str(model.chat(form_summary_messages(book_text))).strip())
+    return f"{SUMMARY_TITLE}\n\n{summary}\n"
 
 
 def count_complaints() -> int:

@@ -1346,6 +1346,16 @@ class AssistantController(QObject):
         complaints_action.triggered.connect(self.show_complaints)
         return menu_ai
 
+    def take_free_model(self) -> tuple:
+        """(the loaded model, "") when the assistant does not use it now, else
+        (None, the reason)."""
+        assistant = self.window.assistant
+        if assistant is None or assistant.model is None:
+            return None, "Load a model (menu AI assistant) to summarize the book."
+        if self.window.is_busy():
+            return None, "The assistant is working: summarize the book when it has answered."
+        return assistant.model, ""
+
     def on_book_full(self):
         """The book of complaints is full and nothing more is collected: send
         it now (the window of the book) or delete it and switch it off."""
@@ -1376,7 +1386,9 @@ class AssistantController(QObject):
     def show_complaints(self):
         from cryspy_editor.widgets.complaints_dialog import ComplaintsDialog
         if self.complaints_dialog is None:
-            self.complaints_dialog = ComplaintsDialog(self.d_setup, self.save_settings, parent=self.main_window)
+            self.complaints_dialog = ComplaintsDialog(self.d_setup, self.save_settings, parent=self.main_window,
+                                                      take_model=self.take_free_model)
+            self.complaints_dialog.summary_running.connect(lambda flag: self.window.setEnabled(not flag))
         self.complaints_dialog.show_book()
 
     def show_documents(self):

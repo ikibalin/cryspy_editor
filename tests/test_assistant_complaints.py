@@ -301,9 +301,11 @@ def test_full_book_stops_the_collection(qapp, monkeypatch, book_on):
     controller = AssistantController(main_window, d_setup, lambda: True, lambda: None, lambda: None)
     try:
         l_told = []
+        monkeypatch.setattr(controller, "ask_book_full", lambda: "")  # the message closed
         controller.window.signal_book_full.connect(lambda: l_told.append(1))
         controller.window.check_book_full()
         controller.window.check_book_full()
+        qapp.processEvents()  # the message is shown after the reply
         assert l_told == [1]  # once
         monkeypatch.setattr(controller, "ask_book_full", lambda: "send")
         controller.on_book_full()
@@ -315,3 +317,52 @@ def test_full_book_stops_the_collection(qapp, monkeypatch, book_on):
         assert not controller.complaints_dialog.check_book.isChecked()
     finally:
         controller.shutdown()
+
+
+def test_summary_by_ai_without_personal_information(book_on):
+    from cryspy_editor.widgets.assistant_complaints import SUMMARY_TITLE, form_summary_messages, summarize_book
+    ComplaintsBook().add("AI Assistant", "refine /Users/someone/data/TbTe3.rcif, ask me at a.b@ess.eu",
+                         "The action for the extinction was not found.", "model m · mode Act")
+    messages = form_summary_messages(read_book())
+    assert "personal" in messages[0]["content"] and "/Users/someone" not in messages[1]["content"]
+    assert "<path>" in messages[1]["content"] and "<e-mail>" in messages[1]["content"]
+    assert "model m · mode Act" in messages[1]["content"] and BOOK_HEADING not in messages[1]["content"]
+
+    class Model:
+        def chat(self, messages):
+            return "## extinction\n- not found (1), see /home/x/y.rcif"
+    summary = summarize_book(Model(), read_book())
+    assert summary.startswith(SUMMARY_TITLE) and "not found (1)" in summary and "/home/x" not in summary
+
+
+def test_window_summarizes_the_book(qapp, monkeypatch, book_on):
+    import time
+    from PyQt5 import QtWidgets
+    from cryspy_editor.widgets.complaints_dialog import ComplaintsDialog
+    ComplaintsBook().add("AI Assistant", "refine", "The action for the extinction was not found.")
+
+    class Model:
+        def chat(self, messages):
+            return "## extinction\n- not found (1)"
+    l_running = []
+    dialog = ComplaintsDialog({}, lambda: True, take_model=lambda: (Model(), ""))
+    dialog.summary_running.connect(l_running.append)
+    dialog.show()
+    dialog.summarize()
+    for _ in range(200):
+        qapp.processEvents()
+        if dialog.thread is None:
+            break
+        time.sleep(0.01)
+    assert l_running == [True, False]
+    assert dialog.text_book.toPlainText().startswith(f"{BOOK_HEADING} (summary by AI)")
+    dialog.text_book.undo()  # Ctrl+Z returns the book
+    assert "was not found" in dialog.text_book.toPlainText()
+    dialog.text_book.redo()
+    dialog.close()
+    assert "not found (1)" in read_book()
+    # without a model: the reason, nothing changes
+    l_info = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "information", lambda *args: l_info.append(args[2]))
+    ComplaintsDialog({}, lambda: True, take_model=lambda: (None, "Load a model.")).summarize()
+    assert l_info == ["Load a model."]
