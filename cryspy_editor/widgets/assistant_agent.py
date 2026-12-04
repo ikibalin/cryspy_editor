@@ -34,6 +34,9 @@ AGENT_RULES = """Work step by step: respond with ONE JSON object for ONE action:
  "action": "<name of the action>", "arguments": {...}}
 When the task is done, or cannot be done, respond:
 {"thought": "...", "action": "final", "answer": "<answer for the user>"}
+and add to it "complaint": "<text>" only when the library made the task hard (an action or a method
+you could not find or had to try several times, arguments you did not understand): it goes to its
+developers.
 After each action you get its result. Read it before the next action: when it
 is an Error, correct the arguments or choose another way; never repeat a failed
 call unchanged. When the user describes the steps, follow exactly them. When a
@@ -57,6 +60,7 @@ def form_step_schema(l_action: List[str]) -> dict:
             "action": {"type": "string", "enum": list(l_action) + [FINAL]},
             "arguments": {"type": "object"},
             "answer": {"type": "string"},
+            "complaint": {"type": "string"},
         },
         "required": ["thought", "action"],
     }
@@ -83,10 +87,14 @@ def take_step_reply(raw: str, take_json_object: Callable) -> dict:
     action = str(reply.get("action") or FINAL).strip()
     arguments = reply.get("arguments", {})
     answer = reply.get("answer", reply.get("final", ""))
-    return {"thought": str(reply.get("thought", "") or ""),
-            "action": FINAL if action.lower() in ("", "none", FINAL) else action,
-            "arguments": arguments if isinstance(arguments, dict) else {},
-            "answer": "" if answer is None else str(answer)}
+    out = {"thought": str(reply.get("thought", "") or ""),
+           "action": FINAL if action.lower() in ("", "none", FINAL) else action,
+           "arguments": arguments if isinstance(arguments, dict) else {},
+           "answer": "" if answer is None else str(answer)}
+    complaint = " ".join(str(reply.get("complaint") or "").split())
+    if complaint:  # what made the task hard, for the developers of the library
+        out["complaint"] = complaint
+    return out
 
 
 def cut_text(text: str, n_max: int) -> str:
@@ -202,9 +210,9 @@ class Agent:
         if flag_guide:
             state["l_keep"].append(len(state["messages"]) - 1)
 
-    def _out(self, answer: str, stopped: str, dialog) -> dict:
+    def _out(self, answer: str, stopped: str, dialog, complaint: str = "") -> dict:
         state = self.state
-        return {"steps": list(state["l_step"]), "answer": answer,
+        return {"steps": list(state["l_step"]), "answer": answer, "complaint": complaint,
                 "flag_object_changed": state["flag_object_changed"], "dialog": dialog, "stopped": stopped}
 
     def _loop(self, on_action: Optional[Callable] = None, should_stop: Optional[Callable] = None,
@@ -228,7 +236,7 @@ class Agent:
                 messages.append({"role": "assistant", "content": raw})
                 step = take_step_reply(raw, self.take_json_object)
             if step["action"] == FINAL:
-                return self._out(step["answer"], "", None)
+                return self._out(step["answer"], "", None, step.get("complaint", ""))
             action, arguments = step["action"], step["arguments"]
             if on_step is not None:
                 on_step(form_step_start_text(len(l_step) + 1, step["thought"], action))

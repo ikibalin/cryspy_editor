@@ -11,7 +11,10 @@ it. It has three parts:
   that calculated (images inside the file, 20-60 kB each), by the program;
 - "## Log of R@R": one line per request of R@R with the actions the
   assistant really did, by the program, so that the report never claims
-  an action that was not done.
+  an action that was not done;
+- "## Book of complaints and suggestions": the complaints of R@R about the
+  replies of the assistant and of the assistant about CrysPy, by the
+  program from their replies (assistant_complaints), for the developers.
 
 The View tab of CrysPy Editor shows the report as html.
 """
@@ -28,7 +31,10 @@ REPORT_NAME = "report_md"  # get_name() of the item _report_md in the object
 RR_LABEL = "R@R"  # Rock and Roll in the chat and in the report
 FIGURES_HEADING = f"## Figures of {RR_LABEL}"
 LOG_HEADING = f"## Log of {RR_LABEL}"
-RE_PART_HEADING = re.compile(rf"^(?:{re.escape(FIGURES_HEADING)}|{re.escape(LOG_HEADING)})[ \t]*$", re.MULTILINE)
+COMPLAINTS_HEADING = "## Book of complaints and suggestions"
+L_PART_HEADING = (COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)  # the parts of the program, in this order
+RE_PART_HEADING = re.compile(rf"^(?:{'|'.join(re.escape(heading) for heading in L_PART_HEADING)})[ \t]*$",
+                             re.MULTILINE)
 RE_DATA_IMAGE = re.compile(r"!\[([^\]]*)\]\(data:[^)]*\)")
 RE_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 # "R@R 3.2:" in the log (session 3, request 2) and "## R@R 3" of older reports
@@ -75,7 +81,20 @@ def set_report_text(cryspy_object, text: str) -> bool:
 def split_report(text: str) -> tuple:
     """(analysis, figures, log) of the report: the text of R@R and the
     bodies of the parts "## Figures of R@R" and "## Log of R@R" written by
-    the program (without their headings)."""
+    the program (without their headings); take_report_complaints gives the
+    part of the complaints."""
+    d_part = split_report_parts(text)
+    return tuple(d_part.get(key, "") for key in ("", FIGURES_HEADING, LOG_HEADING))
+
+
+def take_report_complaints(text: str) -> str:
+    """The body of the part "## Book of complaints and suggestions"."""
+    return split_report_parts(text).get(COMPLAINTS_HEADING, "")
+
+
+def split_report_parts(text: str) -> dict:
+    """{heading of a part of the program (L_PART_HEADING) or "" for the text
+    of R@R: its body}."""
     d_part = {"": []}
     key = ""
     position = 0
@@ -85,12 +104,14 @@ def split_report(text: str) -> tuple:
         d_part.setdefault(key, [])
         position = match.end()
     d_part[key].append(text[position:])
-    return tuple("".join(d_part.get(key, [])).strip() for key in ("", FIGURES_HEADING, LOG_HEADING))
+    return {key: "".join(l_text).strip() for key, l_text in d_part.items()}
 
 
-def form_report(analysis: str, figures: str, log: str) -> str:
-    """The report from its parts (split_report)."""
+def form_report(analysis: str, figures: str, log: str, complaints: str = "") -> str:
+    """The report from its parts (split_report, take_report_complaints)."""
     ls_out = [analysis.strip()] if analysis.strip() else []
+    if complaints.strip():
+        ls_out.append(f"{COMPLAINTS_HEADING}\n\n{complaints.strip()}")
     if figures.strip():
         ls_out.append(f"{FIGURES_HEADING}\n\n{figures.strip()}")
     if log.strip():

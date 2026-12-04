@@ -33,6 +33,14 @@ from cryspy_editor.widgets.assistant_commands import (
     parse_command_arguments,
     take_recipe_names,
 )
+from cryspy_editor.widgets.assistant_complaints import (
+    COMPLAINT_RULE,
+    COMPLAINTS_COMMAND,
+    SOURCE_ASSISTANT,
+    ComplaintsBook,
+    form_complaint_note,
+    take_complaint,
+)
 from cryspy_editor.widgets.assistant_dialog import ALL_INFORMATION, Dialog, is_cancel
 from cryspy_editor.widgets.assistant_language import translate_to_english
 from cryspy_editor.widgets.assistant_tools import (
@@ -267,6 +275,7 @@ Editor it is done); never write that something is done, applied or set.{form_met
 
 Respond ONLY with a JSON object:
 {{"actions": [{{"action": "<{form_action_name_hint()}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}
+{COMPLAINT_RULE}
 
 Examples (request: actions):
 - how to describe thermal vibrations?:
@@ -465,7 +474,7 @@ def take_step(step: dict) -> Optional[tuple]:
         arguments = step["arguments"]
     else:
         arguments = {key: value for key, value in step.items()
-                     if key not in ("action", "tool") + ANSWER_KEYS}
+                     if key not in ("action", "tool", "complaint") + ANSWER_KEYS}
     return action, arguments if isinstance(arguments, dict) else {}
 
 
@@ -482,7 +491,11 @@ def take_decision(raw: str) -> dict:
         l_step = [decision]
     l_action = [step for step in (take_step(step) for step in l_step if isinstance(step, dict)) if step]
     answer = next((decision[key] for key in ANSWER_KEYS if key in decision), "")
-    return {"actions": l_action, "answer": "" if answer is None else str(answer)}
+    out = {"actions": l_action, "answer": "" if answer is None else str(answer)}
+    complaint = take_complaint(decision)
+    if complaint:  # what made the request hard (assistant_complaints)
+        out["complaint"] = complaint
+    return out
 
 
 def claims_done(answer: str) -> bool:
@@ -693,6 +706,8 @@ class Assistant:
         # set by the window in Rock and Roll: the tools that act outside the object
         # (files, the CookBook, the internet) are not used
         self.flag_rock_and_roll = False
+        # what made the work hard: the file of the book next to the settings
+        self.complaints = ComplaintsBook()
 
     @property
     def model_name(self) -> str:
@@ -866,6 +881,8 @@ class Assistant:
                     l_error.append((action, arguments, result))
                 else:
                     l_action.append((action, arguments, result))
+            # an action the model has to correct shows a part of CrysPy hard to use
+            self.complaints.add_failed_actions(question, l_error)
             if not l_error or self.dialog is not None:
                 break
             s_error = "\n".join(f"{action} {json.dumps(arguments, default=str)}: {result}"
@@ -908,7 +925,9 @@ class Assistant:
                 f"{s_result}\n\nThe actions are done. Answer the request \"{question}\" only from these results, "
                 "not from the chat (its values may be old); when the results do not answer it, say so. "
                 'Respond with {"answer": "<short text for the user>"}.')})
-            reply = take_decision(self.model.chat(messages, flag_json=True))["answer"]
+            decision_answer = take_decision(self.model.chat(messages, flag_json=True))
+            reply = decision_answer["answer"]
+            decision["complaint"] = decision_answer.get("complaint") or decision.get("complaint", "")
             if flag_failed and claims_done(reply):  # "set and refined" after an error: the results say it
                 reply = ""
             answer = reply or ("" if claims_done(answer) else answer)
@@ -917,9 +936,21 @@ class Assistant:
             text = answer if text == "" else f"{text}\n\n{answer}"
         if text == "":
             text = "No answer: try to ask in other words."
+        complaint = self.take_complaints(question, l_action, decision.get("complaint", ""))
+        if complaint:
+            text = f"{text}\n\n{form_complaint_note(complaint)}"
         self._remember(question, text)
         return {"text": text, "actions": l_action, "flag_object_changed": flag_object_changed,
-                "question": self.is_asking(), "options": [] if self.is_asking() else take_answer_options(answer)}
+                "question": self.is_asking(), "options": [] if self.is_asking() else take_answer_options(answer),
+                "complaint": complaint}
+
+    def take_complaints(self, request: str, l_action: list, complaint: str) -> str:
+        """Write the failed actions of a request and the complaint of the
+        model into the book; the complaint shown with the reply."""
+        self.complaints.add_failed_actions(request, l_action)
+        if complaint:
+            self.complaints.add(f"{SOURCE_ASSISTANT} ({self.model_name})", request, complaint)
+        return complaint
 
     def run_command(self, name: str, text: str, question: str, cryspy_object,
                     on_action: Optional[Callable] = None, on_step: Optional[Callable] = None) -> dict:
@@ -927,6 +958,9 @@ class Assistant:
         the model choosing it; a recipe runs literally without a model."""
         if name == RUN_PLAN:
             return self.run_plan(cryspy_object, on_action, on_step)
+        if name == COMPLAINTS_COMMAND:
+            return {"text": self.complaints.run_command(text), "actions": [], "flag_object_changed": False,
+                    "question": False}
         if name == SAVE_PLAN:
             if self.plan is None:
                 return {"text": NO_PLAN, "actions": [], "flag_object_changed": False, "question": False}
@@ -1134,6 +1168,9 @@ class Assistant:
             ls_out.append(f"{out['stopped']} The results above are those of the actions done.")
         if answer:
             ls_out.append(answer)
+        complaint = self.take_complaints(question, l_action, take_complaint(out))
+        if complaint:
+            ls_out.append(form_complaint_note(complaint))
         if out["dialog"] is None:  # the work has ended: the steps of its recipes not done are told
             ls_out.extend(form_steps_not_done(out["steps"], agent.state.get("cryspy_object")))
         s_steps = form_steps_text(l_step) if l_step else ""
@@ -1149,4 +1186,4 @@ class Assistant:
         # see them shown one by one (R@R)
         return {"text": text, "text_all": text_all, "actions": l_action,
                 "flag_object_changed": out["flag_object_changed"],
-                "question": self.is_asking(), "plan": flag_plan, "options": l_option}
+                "question": self.is_asking(), "plan": flag_plan, "options": l_option, "complaint": complaint}

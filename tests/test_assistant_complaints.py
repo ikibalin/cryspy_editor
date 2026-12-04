@@ -1,0 +1,138 @@
+"""The book of complaints and suggestions of the AI Assistant: what made the
+work of the agents hard, kept in a file next to the settings for the
+developers of CrysPy."""
+import json
+import os
+
+import cryspy
+
+from cryspy_editor.widgets.assistant import take_decision
+from cryspy_editor.widgets.assistant_agent import take_step_reply
+from cryspy_editor.widgets.assistant_complaints import (
+    BOOK_FILE_NAME,
+    COMPLAINT_LABEL,
+    COMPLAINT_RULE,
+    EMPTY_BOOK,
+    SOURCE_PROGRAM,
+    ComplaintsBook,
+    take_complaint,
+)
+from cryspy_editor.widgets.assistant_report import (
+    COMPLAINTS_HEADING,
+    form_report,
+    split_report,
+    take_report_complaints,
+)
+from cryspy_editor.widgets.assistant_rock_and_roll import RockAndRoll
+
+from test_assistant import RCIF, make_assistant, make_model, reply
+from test_assistant_agent import step
+from test_assistant_rock_and_roll import turn
+
+COMPLAINT = "I could not find how to change the wavelength: no action names it."
+
+
+def test_book_is_a_file_next_to_the_settings(settings_dir):
+    book = ComplaintsBook()
+    assert book.path == os.path.join(str(settings_dir), BOOK_FILE_NAME)
+    assert book.form_text() == EMPTY_BOOK
+    book.add("AI Assistant", "set the wavelength", COMPLAINT)
+    # the book grows over the chats: a new object reads the same file
+    text = ComplaintsBook().run_command("")
+    assert book.path in text and "set the wavelength" in text and COMPLAINT in text
+    assert ComplaintsBook().run_command("clear").startswith("The book of complaints is empty")
+    assert not os.path.isfile(book.path) and ComplaintsBook().form_text() == EMPTY_BOOK
+
+
+def test_complaint_of_a_reply():
+    assert take_complaint({"complaint": f"  {COMPLAINT}\n"}) == COMPLAINT
+    assert take_complaint({"complaint": "none"}) == "" and take_complaint({}) == "" and take_complaint(None) == ""
+    # a complaint is never an argument of the action of a single step
+    decision = take_decision(json.dumps({"action": "list_parameters", "refined_only": True, "complaint": COMPLAINT}))
+    assert decision == {"actions": [("list_parameters", {"refined_only": True})], "answer": "",
+                        "complaint": COMPLAINT}
+    final = json.dumps({"thought": "done", "action": "final", "answer": "ok", "complaint": COMPLAINT})
+    assert take_step_reply(final, json.loads)["complaint"] == COMPLAINT
+
+
+def test_assistant_complains_with_its_reply():
+    obj = cryspy.str_to_globaln(RCIF)
+    raw = json.loads(reply(("list_parameters", {}), answer="The parameters are listed."))
+    raw["complaint"] = COMPLAINT
+    assistant = make_assistant([json.dumps(raw), json.dumps({"answer": "No parameter is refined."})])
+    result = assistant.ask("which parameters are refined?", obj)
+    assert COMPLAINT_RULE in assistant.model.llm.l_messages[0][0]["content"]
+    assert result["complaint"] == COMPLAINT
+    assert result["text"].endswith(f"{COMPLAINT_LABEL}: {COMPLAINT}")
+    l_line = assistant.complaints.take_lines()
+    assert len(l_line) == 1 and "AI Assistant (fake.gguf)" in l_line[0] and "which parameters" in l_line[0]
+
+
+def test_failed_actions_are_written_whatever_the_model_says():
+    """The model corrects a failed action: the book keeps the failure, a
+    part of CrysPy hard to use."""
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant = make_assistant([
+        reply(("set_parameter", {"path": "nothing", "value": 6}), answer="b is 6."),
+        reply(("set_parameter", {"path": "cell.length_b", "value": 6})),
+    ])
+    result = assistant.ask("set b to 6", obj)
+    assert float(obj.items[0].cell.length_b) == 6. and "complaint" not in result["text"].lower()
+    l_line = assistant.complaints.take_lines()
+    assert len(l_line) == 1 and SOURCE_PROGRAM in l_line[0] and '"nothing"' in l_line[0]
+    assert "Error" in l_line[0]
+
+
+def test_agent_loop_complains_and_writes_failed_steps():
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant = make_assistant([
+        reply(("work_step_by_step", {})),
+        step("set_parameter", {"path": "nothing", "value": 1}),
+        step("set_parameter", {"path": "cell.length_b", "value": 6}),
+        json.dumps({"thought": "done", "action": "final", "answer": "b is 6 Å now.",
+                    "complaint": "The path of a parameter had to be guessed."}),
+    ])
+    result = assistant.ask("set b to 6 and check", obj)
+    assert result["complaint"] == "The path of a parameter had to be guessed."
+    assert f"{COMPLAINT_LABEL}: The path of a parameter had to be guessed." in result["text"]
+    text = assistant.complaints.form_text()
+    assert SOURCE_PROGRAM in text and "had to be guessed" in text
+
+
+def test_command_shows_the_book():
+    assistant = make_assistant([])
+    assistant.complaints.add("R@R", "Refine the scale.", "The reply did not refine anything.")
+    result = assistant.ask("@complaints", None)
+    assert "The reply did not refine anything." in result["text"] and result["actions"] == []
+    assert assistant.ask("@complaints clear", None)["text"].startswith("The book of complaints is empty")
+    assert assistant.complaints.take_lines() == []
+
+
+def test_report_keeps_the_part_of_the_complaints():
+    report = form_report("# Analysis", "", "- log line", "- an old complaint")
+    assert report.index(COMPLAINTS_HEADING) < report.index("## Log of R@R")
+    assert take_report_complaints(report) == "- an old complaint"
+    assert split_report(report) == ("# Analysis", "", "- log line")
+
+
+def test_rock_and_roll_complains_about_a_reply():
+    model = make_model([turn("What does the file hold?"),
+                        json.dumps({"analysis": "No answer.", "report_add": "",
+                                    "request": "Describe the experiments.",
+                                    "complaint": "The assistant listed the recipes instead of the data."}),
+                        turn("Diagnose the fit.", report=f"# Rewritten\n\n{COMPLAINTS_HEADING}\n\n- invented")])
+    rock_and_roll = RockAndRoll(model, form_report("# Old", "", "", "- a complaint of session 1"))
+    rock_and_roll.next_turn(None)
+    rock_and_roll.add_reply({"text": "The recipes are...", "actions": [],
+                             "complaint": "No action describes the data blocks."})
+    rock_and_roll.next_turn({"text": "The recipes are..."})
+    rock_and_roll.next_turn({"text": "Two experiments."})
+    complaints = take_report_complaints(rock_and_roll.report_text())
+    l_line = complaints.split("\n")
+    assert l_line[0] == "- a complaint of session 1"  # the parts of the program stay its own
+    assert "AI Assistant" in l_line[1] and "No action describes the data blocks." in l_line[1]
+    assert "R@R 1.1 · R@R" in l_line[2] and "recipes instead of the data" in l_line[2]
+    assert "What does the file hold?" in l_line[2] and "invented" not in complaints
+    # the complaint of R@R goes to the book of the developers too
+    assert "recipes instead of the data" in rock_and_roll.book.form_text()
+    assert "complaint" in model.llm.l_messages[0][0]["content"]

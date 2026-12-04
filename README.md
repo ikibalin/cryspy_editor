@@ -224,12 +224,25 @@ The report of Rock and Roll is the item `_report_md` of the rcif file
 (Markdown; select `report_md` in the tree and open its **View** tab). It is the
 memory of R@R between its requests and sessions; the assistant never reads it.
 R@R writes and rewrites its analysis there (results with their numbers,
-interpretation, uncertainties, next steps). The program adds two parts:
-"Figures of R@R", the figures of CrysPy at the end of the last session that
-calculated (images inside the file), and "Log of R@R", one line per request
-with the actions the assistant really did. A report found in the file is read
+interpretation, uncertainties, next steps). The program adds three parts:
+"Book of complaints and suggestions" (see below), "Figures of R@R", the
+figures of CrysPy at the end of the last session that calculated (images
+inside the file), and "Log of R@R", one line per request with the actions the
+assistant really did. A report found in the file is read
 first and continued in its language. The report is saved with the file when
 you save it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
+
+**Book of complaints and suggestions.** When CrysPy makes a request hard
+for the assistant (an action or a method it cannot find or has to try several
+times, arguments it does not understand), it says so after its answer
+("Complaint to the developers of CrysPy"). R@R complains in the same way about
+the replies of the assistant that did not serve its request, and its report
+keeps both in its part "Book of complaints and suggestions". The program also
+writes every action of the assistant that ended with an error. All of them go
+to the file `book_of_complaints_and_suggestions.md` in the folder of the
+settings of CrysPy Editor, over all chats and sessions: `@complaints` shows the
+last of them and the file, `@complaints clear` empties it. Sending this file to
+the developers helps them make CrysPy and the assistant clearer.
 
 **Commands.** Type `@` in the input line to see the names of the recipes and
 of the actions with a short description (Tab and Shift+Tab go through them,
