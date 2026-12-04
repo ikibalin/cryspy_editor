@@ -38,6 +38,15 @@ from cryspy_editor.widgets.assistant_report import (
     take_report_text,
     take_session_figures,
 )
+from cryspy_editor.settings import take_settings as take_program_settings
+from cryspy_editor.widgets.assistant_complaints import (
+    DEVELOPER_EMAIL,
+    EMPTY_BOOK,
+    KEY_COMPLAINTS_BOOK,
+    ComplaintsBook,
+    form_mail_url,
+    take_book_path,
+)
 from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll, form_assistant_guide
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
@@ -1264,6 +1273,16 @@ def take_saved_mode(d_setup: dict) -> str:
     return MODE_PLAN if mode == MODE_PLAN else MODE_ACT
 
 
+BOOK_CONSENT = (
+    "Keep the book of complaints and suggestions of the AI Assistant?\n\n"
+    "What makes the work of the AI agents hard is written on this computer to the file\n{path}:\n"
+    "the actions of the assistant that failed (with their arguments), the complaints of the assistant "
+    "about CrysPy and of R@R about the assistant, with your requests.\n\n"
+    "Nothing is sent by itself: \"Send the book of complaints to the developers...\" opens a letter in "
+    "your mail program that you read and send or not. Switch the book off in this menu at any time.")
+BOOK_NO_MAIL = f"No mail program could be opened. Send the file {{path}} to {DEVELOPER_EMAIL}, please."
+
+
 class AssistantController(QObject):
     """Menu "AI assistant" of the main window: Load local model, Show
     assistant, Unload model; loads the model of the last session at start.
@@ -1320,7 +1339,46 @@ class AssistantController(QObject):
             "and the embedding model for the search by meaning.")
         documents_action.triggered.connect(self.show_documents)
         documents_action.setEnabled(FLAG_DOCUMENTS)
+        menu_ai.addSeparator()
+        self.action_complaints = menu_ai.addAction("Book of complaints and suggestions")
+        self.action_complaints.setCheckable(True)
+        self.action_complaints.setChecked(bool(self.d_setup.get(KEY_COMPLAINTS_BOOK, False)))
+        self.action_complaints.setStatusTip(
+            "Keep what makes the work of the AI agents hard (failed actions, complaints of the assistant and "
+            "of R@R) on this computer, to send it to the developers.")
+        self.action_complaints.toggled.connect(self.set_complaints_book)
+        send_action = menu_ai.addAction("Send the book of complaints to the developers...")
+        send_action.setStatusTip("A letter to the developers with the book, opened in your mail program.")
+        send_action.triggered.connect(self.send_complaints_book)
         return menu_ai
+
+    def set_complaints_book(self, flag: bool):
+        """Keep the book of complaints only with the consent of the person,
+        who is told what is written and that nothing is sent by itself."""
+        if flag:
+            answer = QtWidgets.QMessageBox.question(
+                self.main_window, "Book of complaints and suggestions", BOOK_CONSENT.format(path=take_book_path()),
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+            if answer != QtWidgets.QMessageBox.Yes:
+                self.action_complaints.blockSignals(True)
+                self.action_complaints.setChecked(False)
+                self.action_complaints.blockSignals(False)
+                return
+        self.d_setup[KEY_COMPLAINTS_BOOK] = bool(flag)
+        take_program_settings()[KEY_COMPLAINTS_BOOK] = bool(flag)  # read by the assistant
+        self.save_settings()
+
+    def send_complaints_book(self):
+        """Open a letter to the developers with the end of the book in the
+        mail program; the person sends it (and may attach the whole file)."""
+        book = ComplaintsBook()
+        if not book.take_lines():
+            QtWidgets.QMessageBox.information(self.main_window, "Book of complaints and suggestions", EMPTY_BOOK)
+            return
+        url = form_mail_url(book.form_text(n_max=len(book.take_lines())), book.path)
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(url)):
+            QtWidgets.QMessageBox.information(
+                self.main_window, "Book of complaints and suggestions", BOOK_NO_MAIL.format(path=book.path))
 
     def show_documents(self):
         from cryspy_editor.widgets.documents_dialog import DocumentsDialog

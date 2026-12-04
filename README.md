@@ -232,7 +232,9 @@ assistant really did. A report found in the file is read
 first and continued in its language. The report is saved with the file when
 you save it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
 
-**Book of complaints and suggestions.** When CrysPy makes a request hard
+**Book of complaints and suggestions** (off by default: menu **AI assistant >
+Book of complaints and suggestions**, switched on only with your consent).
+When CrysPy makes a request hard
 for the assistant (an action or a method it cannot find or has to try several
 times, arguments it does not understand), it says so after its answer
 ("Complaint to the developers of CrysPy"). R@R complains in the same way about
@@ -241,8 +243,11 @@ keeps both in its part "Book of complaints and suggestions". The program also
 writes every action of the assistant that ended with an error. All of them go
 to the file `book_of_complaints_and_suggestions.md` in the folder of the
 settings of CrysPy Editor, over all chats and sessions: `@complaints` shows the
-last of them and the file, `@complaints clear` empties it. Sending this file to
-the developers helps them make CrysPy and the assistant clearer.
+last of them and the file, `@complaints clear` empties it. Nothing is sent by
+itself: **AI assistant > Send the book of complaints to the developers...** opens
+a letter to iurii.kibalin@ess.eu in your mail program with the last complaints;
+you read it and send it (or attach the whole file). It helps the developers make
+CrysPy and the assistant clearer.
 
 **Commands.** Type `@` in the input line to see the names of the recipes and
 of the actions with a short description (Tab and Shift+Tab go through them,

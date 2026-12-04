@@ -34,9 +34,6 @@ AGENT_RULES = """Work step by step: respond with ONE JSON object for ONE action:
  "action": "<name of the action>", "arguments": {...}}
 When the task is done, or cannot be done, respond:
 {"thought": "...", "action": "final", "answer": "<answer for the user>"}
-and add to it "complaint": "<text>" only when the library made the task hard (an action or a method
-you could not find or had to try several times, arguments you did not understand): it goes to its
-developers.
 After each action you get its result. Read it before the next action: when it
 is an Error, correct the arguments or choose another way; never repeat a failed
 call unchanged. When the user describes the steps, follow exactly them. When a
@@ -44,6 +41,10 @@ recipe was taken with get_recipe, follow its steps. Judge each step by the
 change of chi_sq/n (R_F2 for single crystals) and the warnings in the results;
 undo_refinement returns to the state before a refinement that made it worse. Report only what the results show, with numbers;
 never claim a step that was not done."""
+# given to the loop when the person keeps the book of complaints (assistant_complaints)
+COMPLAINT_RULE = """Add to the final answer "complaint": "<text>" only when the library made the task hard (an
+action or a method you could not find or had to try several times, arguments you did not understand):
+it goes to its developers."""
 ASK_RULE = """When the request is not clear or only the user knows something (which
 parameters, a condition, a choice), ask with the action "ask_user" (all the
 questions of the moment at once) and go on from the answers. For a choice give
@@ -125,8 +126,9 @@ class Agent:
     max_steps: the most actions for one request."""
 
     def __init__(self, model, run_tool: Callable, l_action: List[str], take_json_object: Callable,
-                 max_steps: int = MAX_AGENT_STEPS):
+                 max_steps: int = MAX_AGENT_STEPS, flag_complaint: bool = False):
         self.model = model
+        self.flag_complaint = flag_complaint  # the model may complain about the library in its final answer
         self.max_steps = max(1, int(max_steps))
         self.run_tool = run_tool
         self.l_action = list(l_action)
@@ -151,6 +153,8 @@ class Agent:
         user (the loop waits: resume goes on after the answers), "stopped":
         the reason the loop ended without an answer}."""
         s_rules = f"{AGENT_RULES}\n{ASK_RULE}" if ASK_ACTION in self.l_action else AGENT_RULES
+        if self.flag_complaint:
+            s_rules = f"{s_rules}\n{COMPLAINT_RULE}"
         messages = [{"role": "system", "content": f"{system_prompt}\n\n{s_rules}"}]
         messages.extend(history)
         messages.append({"role": "user", "content": question})

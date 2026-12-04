@@ -3,13 +3,20 @@ work of the agents hard, kept in a file next to the settings for the
 developers of CrysPy."""
 import json
 import os
+from urllib.parse import parse_qs, urlparse
 
 import cryspy
+import pytest
 
 from cryspy_editor.widgets.assistant import take_decision
 from cryspy_editor.widgets.assistant_agent import take_step_reply
+from cryspy_editor.settings import take_settings
 from cryspy_editor.widgets.assistant_complaints import (
     BOOK_FILE_NAME,
+    BOOK_OFF,
+    DEVELOPER_EMAIL,
+    KEY_COMPLAINTS_BOOK,
+    form_mail_url,
     COMPLAINT_LABEL,
     COMPLAINT_RULE,
     EMPTY_BOOK,
@@ -32,7 +39,15 @@ from test_assistant_rock_and_roll import turn
 COMPLAINT = "I could not find how to change the wavelength: no action names it."
 
 
-def test_book_is_a_file_next_to_the_settings(settings_dir):
+@pytest.fixture
+def book_on():
+    """The person agreed to keep the book (menu AI assistant)."""
+    take_settings()[KEY_COMPLAINTS_BOOK] = True
+    yield
+    take_settings()[KEY_COMPLAINTS_BOOK] = False
+
+
+def test_book_is_a_file_next_to_the_settings(settings_dir, book_on):
     book = ComplaintsBook()
     assert book.path == os.path.join(str(settings_dir), BOOK_FILE_NAME)
     assert book.form_text() == EMPTY_BOOK
@@ -55,7 +70,7 @@ def test_complaint_of_a_reply():
     assert take_step_reply(final, json.loads)["complaint"] == COMPLAINT
 
 
-def test_assistant_complains_with_its_reply():
+def test_assistant_complains_with_its_reply(book_on):
     obj = cryspy.str_to_globaln(RCIF)
     raw = json.loads(reply(("list_parameters", {}), answer="The parameters are listed."))
     raw["complaint"] = COMPLAINT
@@ -68,7 +83,7 @@ def test_assistant_complains_with_its_reply():
     assert len(l_line) == 1 and "AI Assistant (fake.gguf)" in l_line[0] and "which parameters" in l_line[0]
 
 
-def test_failed_actions_are_written_whatever_the_model_says():
+def test_failed_actions_are_written_whatever_the_model_says(book_on):
     """The model corrects a failed action: the book keeps the failure, a
     part of CrysPy hard to use."""
     obj = cryspy.str_to_globaln(RCIF)
@@ -83,7 +98,7 @@ def test_failed_actions_are_written_whatever_the_model_says():
     assert "Error" in l_line[0]
 
 
-def test_agent_loop_complains_and_writes_failed_steps():
+def test_agent_loop_complains_and_writes_failed_steps(book_on):
     obj = cryspy.str_to_globaln(RCIF)
     assistant = make_assistant([
         reply(("work_step_by_step", {})),
@@ -99,7 +114,7 @@ def test_agent_loop_complains_and_writes_failed_steps():
     assert SOURCE_PROGRAM in text and "had to be guessed" in text
 
 
-def test_command_shows_the_book():
+def test_command_shows_the_book(book_on):
     assistant = make_assistant([])
     assistant.complaints.add("R@R", "Refine the scale.", "The reply did not refine anything.")
     result = assistant.ask("@complaints", None)
@@ -115,7 +130,7 @@ def test_report_keeps_the_part_of_the_complaints():
     assert split_report(report) == ("# Analysis", "", "- log line")
 
 
-def test_rock_and_roll_complains_about_a_reply():
+def test_rock_and_roll_complains_about_a_reply(book_on):
     model = make_model([turn("What does the file hold?"),
                         json.dumps({"analysis": "No answer.", "report_add": "",
                                     "request": "Describe the experiments.",
@@ -136,3 +151,58 @@ def test_rock_and_roll_complains_about_a_reply():
     # the complaint of R@R goes to the book of the developers too
     assert "recipes instead of the data" in rock_and_roll.book.form_text()
     assert "complaint" in model.llm.l_messages[0][0]["content"]
+
+
+def test_nothing_is_collected_without_the_consent():
+    """The book is off by default: the models are not asked to complain and
+    nothing is written."""
+    assert take_settings().get(KEY_COMPLAINTS_BOOK, False) is False
+    obj = cryspy.str_to_globaln(RCIF)
+    raw = json.loads(reply(("set_parameter", {"path": "nothing", "value": 6}), answer="b is 6."))
+    raw["complaint"] = COMPLAINT
+    assistant = make_assistant([json.dumps(raw), reply(("set_parameter", {"path": "cell.length_b", "value": 6}))])
+    result = assistant.ask("set b to 6", obj)
+    assert COMPLAINT_RULE not in assistant.model.llm.l_messages[0][0]["content"]
+    assert result["complaint"] == "" and COMPLAINT_LABEL not in result["text"]
+    assert not os.path.isfile(assistant.complaints.path) and assistant.complaints.l_entry == []
+    assert assistant.ask("@complaints", None)["text"] == BOOK_OFF
+    rock_and_roll = RockAndRoll(make_model([turn("What does the file hold?")]))
+    rock_and_roll.next_turn(None)
+    assert '"complaint"' not in rock_and_roll.model.llm.l_messages[0][0]["content"]
+    rock_and_roll.add_reply({"text": "...", "actions": [], "complaint": COMPLAINT})
+    assert COMPLAINTS_HEADING not in rock_and_roll.report_text()
+
+
+def test_letter_to_the_developers(book_on):
+    book = ComplaintsBook()
+    for number in range(40):
+        book.add("failed action", f"request {number}", f"`refine` {{}}: Error number {number} " + "x" * 60)
+    url = urlparse(form_mail_url(book.form_text(n_max=40), book.path))
+    assert url.scheme == "mailto" and url.path == DEVELOPER_EMAIL
+    d_query = parse_qs(url.query)
+    body = d_query["body"][0]
+    assert "book of complaints" in d_query["subject"][0]
+    # the end of the book: the last complaints and the file of the whole book
+    assert "Error number 39" in body and "Error number 0 " not in body and book.path in body
+    assert "(its last complaints)" in body and len(body) < 2500
+
+
+def test_consent_in_the_menu(qapp, monkeypatch):
+    from PyQt5 import QtWidgets
+    from cryspy_editor.widgets.ui_assistant import AssistantController
+    main_window = QtWidgets.QMainWindow()
+    d_setup = {}
+    controller = AssistantController(main_window, d_setup, lambda: True, lambda: None, lambda: None)
+    try:
+        controller.init_menu(main_window.menuBar())
+        assert not controller.action_complaints.isChecked()
+        monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.No)
+        controller.action_complaints.setChecked(True)  # the person does not agree
+        assert not controller.action_complaints.isChecked() and not d_setup.get(KEY_COMPLAINTS_BOOK)
+        monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.Yes)
+        controller.action_complaints.setChecked(True)
+        assert d_setup[KEY_COMPLAINTS_BOOK] is True and take_settings()[KEY_COMPLAINTS_BOOK] is True
+        controller.action_complaints.setChecked(False)
+        assert d_setup[KEY_COMPLAINTS_BOOK] is False and take_settings()[KEY_COMPLAINTS_BOOK] is False
+    finally:
+        controller.shutdown()

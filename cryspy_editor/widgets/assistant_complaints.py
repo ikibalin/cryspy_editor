@@ -14,6 +14,13 @@ the person can send it to the developers of CrysPy and CrysPy Editor:
 - R@R complains (key "complaint" of its turn) about the replies of the AI
   Assistant that did not answer its request.
 
+The book is a collection of information about the work of the person:
+it is kept only with the consent of the person, the setting
+"complaints_book" (menu AI assistant > Book of complaints and suggestions,
+off by default). While it is off, the models are not asked to complain and
+nothing is written. "Send the book to the developers" opens a letter in
+the mail program of the person, who sends it or not.
+
 The book grows over the chats and the sessions of the program. The
 complaint of the assistant is shown with its reply (to the person, or to
 R@R in Rock and Roll); the command @complaints shows the book and where
@@ -25,9 +32,15 @@ import os
 import time
 from typing import List, Optional
 
-from cryspy_editor.settings import take_config_dir
+from urllib.parse import quote
+
+from cryspy_editor.settings import take_config_dir, take_settings
 
 BOOK_FILE_NAME = "book_of_complaints_and_suggestions.md"
+KEY_COMPLAINTS_BOOK = "complaints_book"  # the setting: the person agreed to keep the book (off by default)
+DEVELOPER_EMAIL = "iurii.kibalin@ess.eu"
+MAIL_SUBJECT = "CrysPy Editor: book of complaints and suggestions of the AI Assistant"
+N_MAX_MAIL_BODY = 1800  # characters of the book in the letter (mail programs cut longer links)
 SOURCE_ASSISTANT = "AI Assistant"
 SOURCE_PROGRAM = "failed action"
 COMPLAINTS_COMMAND = "complaints"
@@ -48,6 +61,32 @@ BOOK_INTRO = ("The book of complaints and suggestions of the AI Assistant (the l
               "{path} to the developers of CrysPy: it helps them to make the library and the assistant clearer. "
               "\"@complaints clear\" empties it.")
 BOOK_CLEARED = "The book of complaints is empty now ({path})."
+BOOK_OFF = ("The book of complaints and suggestions is off: switch it on in the menu AI assistant > Book of "
+            "complaints and suggestions to keep what makes the work of the AI agents hard and send it to the "
+            "developers.")
+MAIL_INTRO = ("Hello! Here is the book of complaints and suggestions of the AI Assistant of CrysPy Editor{s_cut}. "
+              "The whole book is the file {path}.")
+MAIL_CUT = " (its last complaints)"
+
+
+def is_complaints_book_on() -> bool:
+    """The person agreed to keep the book (the setting KEY_COMPLAINTS_BOOK)."""
+    return bool(take_settings().get(KEY_COMPLAINTS_BOOK, False))
+
+
+def form_mail_url(book_text: str, path: str) -> str:
+    """mailto: link of a letter to the developers with the end of the book
+    (the whole book is the file: a link is cut by the mail programs)."""
+    l_line = [line for line in book_text.split("\n") if line.startswith("- ")]
+    l_body, n_char = [], 0
+    for line in reversed(l_line):
+        if n_char + len(line) > N_MAX_MAIL_BODY and l_body:
+            break
+        l_body.insert(0, line[:N_MAX_MAIL_BODY])
+        n_char += len(line) + 1
+    s_cut = MAIL_CUT if len(l_body) < len(l_line) else ""
+    body = "\n".join([MAIL_INTRO.format(s_cut=s_cut, path=path), ""] + l_body)
+    return f"mailto:{DEVELOPER_EMAIL}?subject={quote(MAIL_SUBJECT)}&body={quote(body)}"
 
 
 def take_book_path() -> str:
@@ -98,7 +137,7 @@ class ComplaintsBook:
         """Write a complaint; the line written ("" for an empty text). A
         file that cannot be written leaves the complaint in l_entry only."""
         text = " ".join(str(text).split())
-        if not text:
+        if not text or not is_complaints_book_on():
             return ""
         line = form_entry_line(time.strftime("%Y-%m-%d %H:%M"), source, " ".join(str(request).split()), text)
         self.l_entry.append(line)
@@ -145,5 +184,8 @@ class ComplaintsBook:
         return "\n".join([BOOK_INTRO.format(n=len(l_shown), n_all=len(l_line), path=self.path), ""] + l_shown)
 
     def run_command(self, text: str) -> str:
-        """The command @complaints [clear]."""
-        return self.clear() if text.strip().lower() in CLEAR_WORDS else self.form_text()
+        """The command @complaints [clear]; BOOK_OFF without the consent of
+        the person (the book is still cleared)."""
+        if text.strip().lower() in CLEAR_WORDS:
+            return self.clear()
+        return self.form_text() if is_complaints_book_on() else BOOK_OFF

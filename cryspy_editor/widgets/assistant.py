@@ -39,6 +39,7 @@ from cryspy_editor.widgets.assistant_complaints import (
     SOURCE_ASSISTANT,
     ComplaintsBook,
     form_complaint_note,
+    is_complaints_book_on,
     take_complaint,
 )
 from cryspy_editor.widgets.assistant_dialog import ALL_INFORMATION, Dialog, is_cancel
@@ -274,8 +275,7 @@ the user asks, give no action and say that you cannot do it (and where in CrysPy
 Editor it is done); never write that something is done, applied or set.{form_methods_rule()}{form_documents_rule()}{s_recipe}
 
 Respond ONLY with a JSON object:
-{{"actions": [{{"action": "<{form_action_name_hint()}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}
-{COMPLAINT_RULE}
+{{"actions": [{{"action": "<{form_action_name_hint()}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}{form_complaint_rule()}
 
 Examples (request: actions):
 - how to describe thermal vibrations?:
@@ -296,6 +296,11 @@ Examples (request: actions):
   [{{"action": "calculate_structure_factor", "arguments": {{"hkl": "5 0 3"}}}}]
 - download Al from COD and add it:
   [{{"action": "add_crystal_from_cod", "arguments": {{"formula": "Al"}}}}]{form_agent_examples()}"""
+
+
+def form_complaint_rule() -> str:
+    """The rule of the complaints, when the person keeps their book."""
+    return f"\n{COMPLAINT_RULE}" if is_complaints_book_on() else ""
 
 
 def form_documents_rule() -> str:
@@ -946,7 +951,10 @@ class Assistant:
 
     def take_complaints(self, request: str, l_action: list, complaint: str) -> str:
         """Write the failed actions of a request and the complaint of the
-        model into the book; the complaint shown with the reply."""
+        model into the book; the complaint shown with the reply ("" when
+        the person does not keep the book)."""
+        if not is_complaints_book_on():
+            return ""
         self.complaints.add_failed_actions(request, l_action)
         if complaint:
             self.complaints.add(f"{SOURCE_ASSISTANT} ({self.model_name})", request, complaint)
@@ -1061,7 +1069,8 @@ class Assistant:
             l_action = [action for action in l_action if action != "get_recipe"]
         elif l_first[0][0] == WRITE_RECIPE:  # writing a recipe changes nothing in the file
             l_action = [action for action in l_action if not D_TOOLS[action].flag_object_changed]
-        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps)
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
+                      flag_complaint=is_complaints_book_on())
         out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
                         add_request_methods(question, cryspy_object, request_en),
                         cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
@@ -1085,7 +1094,8 @@ class Assistant:
         request_en = translate_to_english(self.model, question)
         l_action = [name for name in D_TOOLS if take_action_class(name) == "read" and name != "save_recipe"]
         max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
-        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps)
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
+                      flag_complaint=is_complaints_book_on())
         plan = self.plan if self.plan is not None and not self.plan["flag_run"] else None
         agent.plan_request = plan["request"] if plan is not None else question  # see form_agent_reply
         s_plan = f"\n\nThe current plan (change it as asked):\n{plan['text']}" if plan is not None else ""

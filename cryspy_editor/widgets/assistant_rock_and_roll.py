@@ -18,7 +18,12 @@ import inspect
 import time
 from typing import Optional
 
-from cryspy_editor.widgets.assistant_complaints import SOURCE_ASSISTANT, ComplaintsBook, take_complaint
+from cryspy_editor.widgets.assistant_complaints import (
+    SOURCE_ASSISTANT,
+    ComplaintsBook,
+    is_complaints_book_on,
+    take_complaint,
+)
 from cryspy_editor.widgets.assistant_report import (
     RE_DATA_IMAGE,
     RR_LABEL,
@@ -107,15 +112,17 @@ Respond with one JSON object only, in one of two forms. To go on (almost always)
  "request": "<the next request to the assistant, or the answer to its question>"}}
 To end the analysis, "stop" instead of "request" (then nothing is asked):
 {{"analysis": "...", "report_add": "...", "stop": "<why the analysis ends>"}}
-Add "report": "<the whole new report>" only when you rewrite your report.
+Add "report": "<the whole new report>" only when you rewrite your report.{complaint}
+Write the analysis, the report and the requests in {language}."""
+
+# when the person keeps the book of complaints (assistant_complaints)
+RR_COMPLAINT = """
 Add "complaint": "<text>" only when the last reply of the AI Assistant did not serve your request: it did
 not answer it, did something else, gave an error, needed the request again or in other words, or its
 reply was unclear. Say what you asked, what it did and what you expected. The complaints go to the book of
 complaints and suggestions of your report and to the developers of CrysPy; leave the key out when the
 reply was good. A complaint of the assistant itself about CrysPy is in its reply ("Complaint to the
-developers of CrysPy") and is kept by the program.
-Write the analysis, the report and the requests in {language}."""
-
+developers of CrysPy") and is kept by the program."""
 RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant: with an empty "
             "report, learn first what the experiments of the file measured and what the model holds.")
 RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
@@ -211,7 +218,7 @@ class RockAndRoll:
         """A complaint about the reply to the last request: in the part of
         the report and, for R@R, in the book of the complaints (the
         assistant writes its own there)."""
-        if not complaint:
+        if not complaint or not is_complaints_book_on():
             return
         line = (f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_request} · {source} "
                 f"(request: \"{' '.join(self.request.split())}\"): {complaint}")
@@ -247,7 +254,8 @@ class RockAndRoll:
                 s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
                 ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
-        return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant)},
+        return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant,
+                                                         complaint=RR_COMPLAINT if is_complaints_book_on() else "")},
                 {"role": "user", "content": "\n\n".join(ls_out)}]
 
     def chat(self, messages: list) -> str:
