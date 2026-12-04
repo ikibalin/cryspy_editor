@@ -20,6 +20,7 @@ import re
 import shlex
 from typing import List, Optional, Tuple
 
+from cryspy_editor.widgets.assistant_complaints import COMPLAINTS_COMMAND
 from cryspy_editor.widgets.assistant_tools import D_TOOLS
 
 COMMAND_PREFIX = "@"
@@ -46,6 +47,7 @@ N_MAX_DESCRIPTION = 90
 RECIPE_LABEL = "recipe: "
 # commands of the plan written in Plan mode (Assistant.ask_plan)
 RUN_PLAN, SAVE_PLAN = "run_plan", "save_plan"
+COMPLAINTS_DESCRIPTION = "the book of complaints and suggestions of the AI Assistant (clear: empty it)"
 PLAN_COMMANDS = ((RUN_PLAN, "run the last plan of Plan mode step by step"),
                  (SAVE_PLAN, "save the last plan of Plan mode as a recipe"))
 
@@ -116,6 +118,7 @@ def form_completions() -> List[Tuple[str, str]]:
     l_out.extend((f"{COMMAND_PREFIX}{name}", shorten(getattr(tool, "description", "")))
                  for name, tool in D_TOOLS.items() if f"{COMMAND_PREFIX}{name}" not in l_recipe)
     l_out.extend((f"{COMMAND_PREFIX}{name}", description) for name, description in PLAN_COMMANDS)
+    l_out.append((f"{COMMAND_PREFIX}{COMPLAINTS_COMMAND}", COMPLAINTS_DESCRIPTION))
     return l_out
 
 

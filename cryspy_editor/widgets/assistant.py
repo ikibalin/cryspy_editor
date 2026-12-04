@@ -33,6 +33,16 @@ from cryspy_editor.widgets.assistant_commands import (
     parse_command_arguments,
     take_recipe_names,
 )
+from cryspy_editor.widgets.assistant_complaints import (
+    COMPLAINT_RULE,
+    COMPLAINTS_COMMAND,
+    SOURCE_ASSISTANT,
+    ComplaintsBook,
+    form_complaint_note,
+    form_context,
+    is_collecting_complaints,
+    take_complaint,
+)
 from cryspy_editor.widgets.assistant_dialog import ALL_INFORMATION, Dialog, is_cancel
 from cryspy_editor.widgets.assistant_language import translate_to_english
 from cryspy_editor.widgets.assistant_tools import (
@@ -266,7 +276,7 @@ the user asks, give no action and say that you cannot do it (and where in CrysPy
 Editor it is done); never write that something is done, applied or set.{form_methods_rule()}{form_documents_rule()}{s_recipe}
 
 Respond ONLY with a JSON object:
-{{"actions": [{{"action": "<{form_action_name_hint()}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}
+{{"actions": [{{"action": "<{form_action_name_hint()}>", "arguments": {{...}}}}, ...], "answer": "<short text for the user>"}}{form_complaint_rule()}
 
 Examples (request: actions):
 - how to describe thermal vibrations?:
@@ -287,6 +297,11 @@ Examples (request: actions):
   [{{"action": "calculate_structure_factor", "arguments": {{"hkl": "5 0 3"}}}}]
 - download Al from COD and add it:
   [{{"action": "add_crystal_from_cod", "arguments": {{"formula": "Al"}}}}]{form_agent_examples()}"""
+
+
+def form_complaint_rule() -> str:
+    """The rule of the complaints, when the person keeps their book."""
+    return f"\n{COMPLAINT_RULE}" if is_collecting_complaints() else ""
 
 
 def form_documents_rule() -> str:
@@ -465,7 +480,7 @@ def take_step(step: dict) -> Optional[tuple]:
         arguments = step["arguments"]
     else:
         arguments = {key: value for key, value in step.items()
-                     if key not in ("action", "tool") + ANSWER_KEYS}
+                     if key not in ("action", "tool", "complaint") + ANSWER_KEYS}
     return action, arguments if isinstance(arguments, dict) else {}
 
 
@@ -482,7 +497,11 @@ def take_decision(raw: str) -> dict:
         l_step = [decision]
     l_action = [step for step in (take_step(step) for step in l_step if isinstance(step, dict)) if step]
     answer = next((decision[key] for key in ANSWER_KEYS if key in decision), "")
-    return {"actions": l_action, "answer": "" if answer is None else str(answer)}
+    out = {"actions": l_action, "answer": "" if answer is None else str(answer)}
+    complaint = take_complaint(decision)
+    if complaint:  # what made the request hard (assistant_complaints)
+        out["complaint"] = complaint
+    return out
 
 
 def claims_done(answer: str) -> bool:
@@ -693,6 +712,8 @@ class Assistant:
         # set by the window in Rock and Roll: the tools that act outside the object
         # (files, the CookBook, the internet) are not used
         self.flag_rock_and_roll = False
+        # what made the work hard: the file of the book next to the settings
+        self.complaints = ComplaintsBook()
 
     @property
     def model_name(self) -> str:
@@ -837,6 +858,7 @@ class Assistant:
                                          request_en=request_en)
         answer = decision["answer"]
         l_action, l_done = [], []
+        l_tried = []  # every action done, also the failed ones corrected after, in order (book of complaints)
         flag_object_changed = False
         l_todo = decision["actions"]
         for i_retry in range(MAX_RETRIES + 1):
@@ -860,6 +882,7 @@ class Assistant:
                     l_action.append((action, arguments, result.start()))
                     break
                 flag_object_changed = flag_object_changed or flag_changed
+                l_tried.append((action, arguments, result))
                 if result.startswith("Error") and i_retry < MAX_RETRIES:  # corrected below
                     # the model may send the same call again: it is tried again
                     l_done.remove(key)
@@ -908,7 +931,9 @@ class Assistant:
                 f"{s_result}\n\nThe actions are done. Answer the request \"{question}\" only from these results, "
                 "not from the chat (its values may be old); when the results do not answer it, say so. "
                 'Respond with {"answer": "<short text for the user>"}.')})
-            reply = take_decision(self.model.chat(messages, flag_json=True))["answer"]
+            decision_answer = take_decision(self.model.chat(messages, flag_json=True))
+            reply = decision_answer["answer"]
+            decision["complaint"] = decision_answer.get("complaint") or decision.get("complaint", "")
             if flag_failed and claims_done(reply):  # "set and refined" after an error: the results say it
                 reply = ""
             answer = reply or ("" if claims_done(answer) else answer)
@@ -917,9 +942,30 @@ class Assistant:
             text = answer if text == "" else f"{text}\n\n{answer}"
         if text == "":
             text = "No answer: try to ask in other words."
+        complaint = self.take_complaints(question, l_tried, decision.get("complaint", ""))
+        if complaint:
+            text = f"{text}\n\n{form_complaint_note(complaint)}"
         self._remember(question, text)
         return {"text": text, "actions": l_action, "flag_object_changed": flag_object_changed,
-                "question": self.is_asking(), "options": [] if self.is_asking() else take_answer_options(answer)}
+                "question": self.is_asking(), "options": [] if self.is_asking() else take_answer_options(answer),
+                "complaint": complaint}
+
+    def take_complaints(self, request: str, l_action: list, complaint: str) -> str:
+        """Write the failed actions of a request (l_action: all actions in
+        their order, with the one that worked after the failed ones) and the
+        complaint of the model into the book; the complaint shown with the
+        reply ("" when the person does not keep the book)."""
+        if not is_collecting_complaints():
+            return ""
+        if self.flag_rock_and_roll:
+            mode = "Rock and Roll"
+        else:
+            mode = "Plan" if self.flag_plan_mode else "Act"
+        context = form_context(self.model_name, mode)
+        self.complaints.add_attempts(request, l_action, context)
+        if complaint:
+            self.complaints.add(SOURCE_ASSISTANT, request, complaint, context)
+        return complaint
 
     def run_command(self, name: str, text: str, question: str, cryspy_object,
                     on_action: Optional[Callable] = None, on_step: Optional[Callable] = None) -> dict:
@@ -927,6 +973,9 @@ class Assistant:
         the model choosing it; a recipe runs literally without a model."""
         if name == RUN_PLAN:
             return self.run_plan(cryspy_object, on_action, on_step)
+        if name == COMPLAINTS_COMMAND:
+            return {"text": self.complaints.run_command(text), "actions": [], "flag_object_changed": False,
+                    "question": False}
         if name == SAVE_PLAN:
             if self.plan is None:
                 return {"text": NO_PLAN, "actions": [], "flag_object_changed": False, "question": False}
@@ -1027,7 +1076,8 @@ class Assistant:
             l_action = [action for action in l_action if action != "get_recipe"]
         elif l_first[0][0] == WRITE_RECIPE:  # writing a recipe changes nothing in the file
             l_action = [action for action in l_action if not D_TOOLS[action].flag_object_changed]
-        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps)
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
+                      flag_complaint=is_collecting_complaints())
         out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
                         add_request_methods(question, cryspy_object, request_en),
                         cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
@@ -1051,7 +1101,8 @@ class Assistant:
         request_en = translate_to_english(self.model, question)
         l_action = [name for name in D_TOOLS if take_action_class(name) == "read" and name != "save_recipe"]
         max_steps = getattr(self.model, "settings", {}).get("max_steps", MAX_AGENT_STEPS)
-        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps)
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
+                      flag_complaint=is_collecting_complaints())
         plan = self.plan if self.plan is not None and not self.plan["flag_run"] else None
         agent.plan_request = plan["request"] if plan is not None else question  # see form_agent_reply
         s_plan = f"\n\nThe current plan (change it as asked):\n{plan['text']}" if plan is not None else ""
@@ -1134,6 +1185,9 @@ class Assistant:
             ls_out.append(f"{out['stopped']} The results above are those of the actions done.")
         if answer:
             ls_out.append(answer)
+        complaint = self.take_complaints(question, l_action, take_complaint(out))
+        if complaint:
+            ls_out.append(form_complaint_note(complaint))
         if out["dialog"] is None:  # the work has ended: the steps of its recipes not done are told
             ls_out.extend(form_steps_not_done(out["steps"], agent.state.get("cryspy_object")))
         s_steps = form_steps_text(l_step) if l_step else ""
@@ -1149,4 +1203,4 @@ class Assistant:
         # see them shown one by one (R@R)
         return {"text": text, "text_all": text_all, "actions": l_action,
                 "flag_object_changed": out["flag_object_changed"],
-                "question": self.is_asking(), "plan": flag_plan, "options": l_option}
+                "question": self.is_asking(), "plan": flag_plan, "options": l_option, "complaint": complaint}

@@ -18,6 +18,13 @@ import inspect
 import time
 from typing import Optional
 
+from cryspy_editor.widgets.assistant_complaints import (
+    SOURCE_ASSISTANT,
+    ComplaintsBook,
+    form_context,
+    is_collecting_complaints,
+    take_complaint,
+)
 from cryspy_editor.widgets.assistant_report import (
     RE_DATA_IMAGE,
     RR_LABEL,
@@ -26,6 +33,7 @@ from cryspy_editor.widgets.assistant_report import (
     is_calculated,
     split_report,
     take_next_session,
+    take_report_complaints,
     take_report_language,
 )
 
@@ -105,9 +113,17 @@ Respond with one JSON object only, in one of two forms. To go on (almost always)
  "request": "<the next request to the assistant, or the answer to its question>"}}
 To end the analysis, "stop" instead of "request" (then nothing is asked):
 {{"analysis": "...", "report_add": "...", "stop": "<why the analysis ends>"}}
-Add "report": "<the whole new report>" only when you rewrite your report.
+Add "report": "<the whole new report>" only when you rewrite your report.{complaint}
 Write the analysis, the report and the requests in {language}."""
 
+# when the person keeps the book of complaints (assistant_complaints)
+RR_COMPLAINT = """
+Add "complaint": "<text>" only when the last reply of the AI Assistant did not serve your request: it did
+not answer it, did something else, gave an error, needed the request again or in other words, or its
+reply was unclear. Say what you asked, what it did and what you expected. The complaints go to the book of
+complaints and suggestions of your report and to the developers of CrysPy; leave the key out when the
+reply was good. A complaint of the assistant itself about CrysPy is in its reply ("Complaint to the
+developers of CrysPy") and is kept by the program."""
 RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant: with an empty "
             "report, learn first what the experiments of the file measured and what the model holds.")
 RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
@@ -177,6 +193,8 @@ class RockAndRoll:
         self.model = model
         self.assistant = assistant  # what R@R knows of the assistant (form_assistant_guide)
         self.analysis, self.figures, self.log = split_report(report_text)
+        self.complaints = take_report_complaints(report_text)  # of the sessions before, kept
+        self.book = ComplaintsBook()  # the file of the complaints for the developers
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
         self.remark = " ".join(remark.split())
@@ -192,10 +210,23 @@ class RockAndRoll:
         self.flag_calculated = False
 
     def report_text(self) -> str:
-        return form_report(self.analysis, self.figures, self.log)
+        return form_report(self.analysis, self.figures, self.log, self.complaints)
 
     def add_log_line(self, line: str):
         self.log = f"{self.log}\n{line}".strip()
+
+    def add_complaint(self, source: str, complaint: str):
+        """A complaint about the reply to the last request: in the part of
+        the report and, for R@R, in the book of the complaints (the
+        assistant writes its own there)."""
+        if not complaint or not is_collecting_complaints():
+            return
+        line = (f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_request} · {source} "
+                f"(request: \"{' '.join(self.request.split())}\"): {complaint}")
+        self.complaints = f"{self.complaints}\n{line}".strip()
+        if source == RR_LABEL:
+            self.book.add(RR_LABEL, self.request, complaint,
+                          form_context(getattr(self.model, "model_name", "model"), MODE_NAME))
 
     def form_messages(self, reply: Optional[dict]) -> list:
         """The prompt of R@R: its report (without the data of images), the
@@ -225,7 +256,8 @@ class RockAndRoll:
                 s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
                 ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
-        return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant)},
+        return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant,
+                                                         complaint=RR_COMPLAINT if is_collecting_complaints() else "")},
                 {"role": "user", "content": "\n\n".join(ls_out)}]
 
     def chat(self, messages: list) -> str:
@@ -257,6 +289,8 @@ class RockAndRoll:
         elif not self.flag_question and self.is_repeated(str(d_turn.get("request") or "")):  # once
             messages.append({"role": "user", "content": RR_REPEATED})
             d_turn = take_json_object(self.chat(messages)) or {}
+        if reply is not None:  # about the reply to the last request
+            self.add_complaint(RR_LABEL, take_complaint(d_turn))
         report = str(d_turn.get("report") or "").strip()
         if report:
             self.analysis = split_report(report)[0]  # the parts of the program stay its own
@@ -287,6 +321,7 @@ class RockAndRoll:
         of the assistant (Assistant.ask)."""
         l_action = list(reply.get("actions", []))
         self.flag_calculated = self.flag_calculated or is_calculated(l_action)
+        self.add_complaint(SOURCE_ASSISTANT, take_complaint(reply))
         self.add_log_line(form_log_line(self.session, self.n_request, self.request, l_action,
                                         bool(reply.get("question"))))
 

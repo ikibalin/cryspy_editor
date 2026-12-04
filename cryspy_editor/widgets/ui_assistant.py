@@ -38,6 +38,7 @@ from cryspy_editor.widgets.assistant_report import (
     take_report_text,
     take_session_figures,
 )
+from cryspy_editor.widgets.assistant_complaints import N_MAX_COMPLAINTS, is_book_full, set_complaints_book_on
 from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll, form_assistant_guide
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
@@ -653,6 +654,7 @@ class AssistantWindow(QtWidgets.QWidget):
     # R@R wrote the report: the main window shows it; True when the item
     # _report_md was added (the tree of the object changes)
     signal_report_changed = pyqtSignal(bool)
+    signal_book_full = pyqtSignal()  # the book of complaints is full: told once (AssistantController)
 
     def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
         super().__init__(parent, QtCore.Qt.Window)
@@ -1217,7 +1219,16 @@ class AssistantWindow(QtWidgets.QWidget):
             return []
         return list(dialog.current_options())
 
+    def check_book_full(self):
+        """Tell once that the book of complaints is full; again after it was
+        cleared and filled again."""
+        flag_full = is_book_full()
+        if flag_full and not getattr(self, "flag_book_full_told", False):
+            self.signal_book_full.emit()
+        self.flag_book_full_told = flag_full
+
     def on_reply(self, result: dict):
+        self.check_book_full()
         self.append_history("AI", result["text"])
         flag_question = bool(result.get("question", False))
         if result.get("flag_object_changed", False):
@@ -1264,6 +1275,11 @@ def take_saved_mode(d_setup: dict) -> str:
     return MODE_PLAN if mode == MODE_PLAN else MODE_ACT
 
 
+BOOK_FULL = ("The book of complaints and suggestions is full ({n} complaints): nothing more is collected.\n\n"
+             "Send it to the developers now (then clear it in its window and the collection goes on), "
+             "or delete it and stop collecting.")
+
+
 class AssistantController(QObject):
     """Menu "AI assistant" of the main window: Load local model, Show
     assistant, Unload model; loads the model of the last session at start.
@@ -1284,6 +1300,8 @@ class AssistantController(QObject):
             peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
+        # not in the middle of the reply that filled it: after it is shown
+        self.window.signal_book_full.connect(lambda: QtCore.QTimer.singleShot(0, self.on_book_full))
         # the report grows as R@R works: the main window shows it again
         renew = getattr(main_window, "renew_report_view", None)
         if renew is not None:
@@ -1291,6 +1309,7 @@ class AssistantController(QObject):
         self.window.set_mode(take_saved_mode(d_setup))
         self.recipe_dialog = None
         self.documents_dialog = None
+        self.complaints_dialog = None
         init_user_recipe_folder()
         init_documents(d_setup)
         app = QtWidgets.QApplication.instance()
@@ -1320,7 +1339,57 @@ class AssistantController(QObject):
             "and the embedding model for the search by meaning.")
         documents_action.triggered.connect(self.show_documents)
         documents_action.setEnabled(FLAG_DOCUMENTS)
+        complaints_action = menu_ai.addAction("Book of complaints and suggestions...")
+        complaints_action.setStatusTip(
+            "What makes the work of the AI agents hard, kept with your consent on this computer: read, correct "
+            "and send it to the developers.")
+        complaints_action.triggered.connect(self.show_complaints)
         return menu_ai
+
+    def take_free_model(self) -> tuple:
+        """(the loaded model, "") when the assistant does not use it now, else
+        (None, the reason)."""
+        assistant = self.window.assistant
+        if assistant is None or assistant.model is None:
+            return None, "Load a model (menu AI assistant) to summarize the book."
+        if self.window.is_busy():
+            return None, "The assistant is working: summarize the book when it has answered."
+        return assistant.model, ""
+
+    def on_book_full(self):
+        """The book of complaints is full and nothing more is collected: send
+        it now (the window of the book) or delete it and switch it off."""
+        choice = self.ask_book_full()
+        if choice == "delete":
+            set_complaints_book_on(False, self.d_setup)
+            self.save_settings()
+            if self.complaints_dialog is not None:
+                self.complaints_dialog.set_check(False)
+                self.complaints_dialog.load_book()
+        elif choice == "send":
+            self.show_complaints()
+
+    def ask_book_full(self) -> str:
+        """"send", "delete" or "" (the message closed)."""
+        box = QtWidgets.QMessageBox(self.main_window)
+        box.setWindowTitle("Book of complaints and suggestions")
+        box.setIcon(QtWidgets.QMessageBox.Information)
+        box.setText(BOOK_FULL.format(n=N_MAX_COMPLAINTS))
+        button_send = box.addButton("Send it now...", QtWidgets.QMessageBox.AcceptRole)
+        button_delete = box.addButton("Delete it and stop collecting", QtWidgets.QMessageBox.DestructiveRole)
+        box.setDefaultButton(button_send)
+        box.exec_()
+        if box.clickedButton() is button_delete:
+            return "delete"
+        return "send" if box.clickedButton() is button_send else ""
+
+    def show_complaints(self):
+        from cryspy_editor.widgets.complaints_dialog import ComplaintsDialog
+        if self.complaints_dialog is None:
+            self.complaints_dialog = ComplaintsDialog(self.d_setup, self.save_settings, parent=self.main_window,
+                                                      take_model=self.take_free_model)
+            self.complaints_dialog.summary_running.connect(lambda flag: self.window.setEnabled(not flag))
+        self.complaints_dialog.show_book()
 
     def show_documents(self):
         from cryspy_editor.widgets.documents_dialog import DocumentsDialog

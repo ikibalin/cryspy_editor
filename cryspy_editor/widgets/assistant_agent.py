@@ -41,6 +41,10 @@ recipe was taken with get_recipe, follow its steps. Judge each step by the
 change of chi_sq/n (R_F2 for single crystals) and the warnings in the results;
 undo_refinement returns to the state before a refinement that made it worse. Report only what the results show, with numbers;
 never claim a step that was not done."""
+# given to the loop when the person keeps the book of complaints (assistant_complaints)
+COMPLAINT_RULE = """Add to the final answer "complaint": "<text>" only when the library made the task hard (an
+action or a method you could not find or had to try several times, arguments you did not understand):
+it goes to its developers."""
 ASK_RULE = """When the request is not clear or only the user knows something (which
 parameters, a condition, a choice), ask with the action "ask_user" (all the
 questions of the moment at once) and go on from the answers. For a choice give
@@ -57,6 +61,7 @@ def form_step_schema(l_action: List[str]) -> dict:
             "action": {"type": "string", "enum": list(l_action) + [FINAL]},
             "arguments": {"type": "object"},
             "answer": {"type": "string"},
+            "complaint": {"type": "string"},
         },
         "required": ["thought", "action"],
     }
@@ -83,10 +88,14 @@ def take_step_reply(raw: str, take_json_object: Callable) -> dict:
     action = str(reply.get("action") or FINAL).strip()
     arguments = reply.get("arguments", {})
     answer = reply.get("answer", reply.get("final", ""))
-    return {"thought": str(reply.get("thought", "") or ""),
-            "action": FINAL if action.lower() in ("", "none", FINAL) else action,
-            "arguments": arguments if isinstance(arguments, dict) else {},
-            "answer": "" if answer is None else str(answer)}
+    out = {"thought": str(reply.get("thought", "") or ""),
+           "action": FINAL if action.lower() in ("", "none", FINAL) else action,
+           "arguments": arguments if isinstance(arguments, dict) else {},
+           "answer": "" if answer is None else str(answer)}
+    complaint = " ".join(str(reply.get("complaint") or "").split())
+    if complaint:  # what made the task hard, for the developers of the library
+        out["complaint"] = complaint
+    return out
 
 
 def cut_text(text: str, n_max: int) -> str:
@@ -117,8 +126,9 @@ class Agent:
     max_steps: the most actions for one request."""
 
     def __init__(self, model, run_tool: Callable, l_action: List[str], take_json_object: Callable,
-                 max_steps: int = MAX_AGENT_STEPS):
+                 max_steps: int = MAX_AGENT_STEPS, flag_complaint: bool = False):
         self.model = model
+        self.flag_complaint = flag_complaint  # the model may complain about the library in its final answer
         self.max_steps = max(1, int(max_steps))
         self.run_tool = run_tool
         self.l_action = list(l_action)
@@ -143,6 +153,8 @@ class Agent:
         user (the loop waits: resume goes on after the answers), "stopped":
         the reason the loop ended without an answer}."""
         s_rules = f"{AGENT_RULES}\n{ASK_RULE}" if ASK_ACTION in self.l_action else AGENT_RULES
+        if self.flag_complaint:
+            s_rules = f"{s_rules}\n{COMPLAINT_RULE}"
         messages = [{"role": "system", "content": f"{system_prompt}\n\n{s_rules}"}]
         messages.extend(history)
         messages.append({"role": "user", "content": question})
@@ -202,9 +214,9 @@ class Agent:
         if flag_guide:
             state["l_keep"].append(len(state["messages"]) - 1)
 
-    def _out(self, answer: str, stopped: str, dialog) -> dict:
+    def _out(self, answer: str, stopped: str, dialog, complaint: str = "") -> dict:
         state = self.state
-        return {"steps": list(state["l_step"]), "answer": answer,
+        return {"steps": list(state["l_step"]), "answer": answer, "complaint": complaint,
                 "flag_object_changed": state["flag_object_changed"], "dialog": dialog, "stopped": stopped}
 
     def _loop(self, on_action: Optional[Callable] = None, should_stop: Optional[Callable] = None,
@@ -228,7 +240,7 @@ class Agent:
                 messages.append({"role": "assistant", "content": raw})
                 step = take_step_reply(raw, self.take_json_object)
             if step["action"] == FINAL:
-                return self._out(step["answer"], "", None)
+                return self._out(step["answer"], "", None, step.get("complaint", ""))
             action, arguments = step["action"], step["arguments"]
             if on_step is not None:
                 on_step(form_step_start_text(len(l_step) + 1, step["thought"], action))
