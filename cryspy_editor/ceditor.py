@@ -87,6 +87,24 @@ STOP_SHORTCUT_TEXT = "Cmd+. or Esc" if sys.platform == "darwin" else "Ctrl+. or 
 # label of the states kept before the requests to the AI assistant (History)
 ASSISTANT_LABEL = "AI assistant request"
 
+# files opened by dropping them on the main window
+DROP_EXTENSIONS = (".rcif", ".cif")
+
+
+def take_dropped_file_name(mime_data) -> Union[str, None]:
+    """The first local .rcif or .cif file among the dragged ones, or None."""
+    if mime_data is None or not mime_data.hasUrls():
+        return None
+    for url in mime_data.urls():
+        if not url.isLocalFile():
+            continue
+        file_name = url.toLocalFile()
+        if (file_name.lower().endswith(DROP_EXTENSIONS)
+                and os.path.isfile(file_name)):
+            return file_name
+    return None
+
+
 def open_file_wm(filename):
     if sys.platform == "win32":
         os.startfile(filename)
@@ -330,6 +348,12 @@ class CMainWindow(QMainWindow):
 
         self.setWindowTitle("Cryspy Editor")
         self.init_user_interface()
+        # a .rcif or .cif file dropped anywhere on the window is opened; the
+        # filter is on the application because the text fields of the child
+        # widgets would take the drop themselves (and insert the path);
+        # acceptDrops brings the drops on the other widgets to the window
+        self.setAcceptDrops(True)
+        QtWidgets.QApplication.instance().installEventFilter(self)
 
         self.show()
 
@@ -929,6 +953,24 @@ class CMainWindow(QMainWindow):
         self.take_rcif_object_from_d_setup()
         self.print_object_info()
 
+    def eventFilter(self, watched, event):
+        """Open a .rcif or .cif file dropped on any widget of this window."""
+        event_type = event.type()
+        if (event_type in (QtCore.QEvent.DragEnter, QtCore.QEvent.DragMove,
+                           QtCore.QEvent.Drop)
+                and isinstance(watched, QtWidgets.QWidget)
+                and watched.window() is self):
+            file_name = take_dropped_file_name(event.mimeData())
+            if file_name is not None:
+                if self.cthread.isRunning():
+                    event.ignore()  # the running calculation uses the object
+                    return True
+                event.acceptProposedAction()
+                if event_type == QtCore.QEvent.Drop:
+                    self.open_file_name(file_name)
+                return True
+        return super().eventFilter(watched, event)
+
     def update_menu_recent(self):
         self.menu_recent.clear()
         l_recent = [file_name for file_name in self.d_setup["recent_files"]
@@ -1303,6 +1345,7 @@ class CMainWindow(QMainWindow):
         self.print_object_info()
 
     def closeEvent(self, event):
+        QtWidgets.QApplication.instance().removeEventFilter(self)
         self.assistant_controller.save_window_state()
         save_settings()
         self.assistant_controller.shutdown()
