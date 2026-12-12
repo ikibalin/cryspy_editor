@@ -946,7 +946,8 @@ class Assistant:
         if complaint:
             text = f"{text}\n\n{form_complaint_note(complaint)}"
         self._remember(question, text)
-        return {"text": text, "actions": l_action, "flag_object_changed": flag_object_changed,
+        # tried: also the failed actions corrected after (for a complaint of R@R)
+        return {"text": text, "actions": l_action, "tried": l_tried, "flag_object_changed": flag_object_changed,
                 "question": self.is_asking(), "options": [] if self.is_asking() else take_answer_options(answer),
                 "complaint": complaint}
 

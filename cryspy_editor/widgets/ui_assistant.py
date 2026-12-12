@@ -38,7 +38,12 @@ from cryspy_editor.widgets.assistant_report import (
     take_report_text,
     take_session_figures,
 )
-from cryspy_editor.widgets.assistant_complaints import N_MAX_COMPLAINTS, is_book_full, set_complaints_book_on
+from cryspy_editor.widgets.assistant_complaints import (
+    N_MAX_COMPLAINTS,
+    form_data_blocks_text,
+    is_book_full,
+    set_complaints_book_on,
+)
 from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll, form_assistant_guide
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
@@ -1240,7 +1245,9 @@ class AssistantWindow(QtWidgets.QWidget):
             if self.flag_rr_stop:
                 self.finish_rock_and_roll(RR_STOPPED)
             else:
-                reply = dict(result, answer_options=[answer for _, answer in l_option])
+                cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+                reply = dict(result, answer_options=[answer for _, answer in l_option],
+                             data_blocks=form_data_blocks_text(cryspy_object))
                 self._after_thread(lambda: self.run_rock_and_roll_turn(reply))
             return
         self._ready_for_input(flag_question)

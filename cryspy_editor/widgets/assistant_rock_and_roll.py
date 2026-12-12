@@ -21,6 +21,7 @@ from typing import Optional
 from cryspy_editor.widgets.assistant_complaints import (
     SOURCE_ASSISTANT,
     ComplaintsBook,
+    form_complaint_details,
     form_context,
     is_collecting_complaints,
     take_complaint,
@@ -120,7 +121,9 @@ Write the analysis, the report and the requests in {language}."""
 RR_COMPLAINT = """
 Add "complaint": "<text>" only when the last reply of the AI Assistant did not serve your request: it did
 not answer it, did something else, gave an error, needed the request again or in other words, or its
-reply was unclear. Say what you asked, what it did and what you expected. The complaints go to the book of
+reply was unclear. Say what you asked, what it did and what you expected; the program adds the actions that
+failed with their errors, the question of the assistant your request answered and the data blocks with
+their classes, so name the cause you see rather than repeat them. The complaints go to the book of
 complaints and suggestions of your report and to the developers of CrysPy; leave the key out when the
 reply was good. A complaint of the assistant itself about CrysPy is in its reply ("Complaint to the
 developers of CrysPy") and is kept by the program."""
@@ -207,6 +210,7 @@ class RockAndRoll:
         self.task = ""  # the request the assistant works on; the answers to its questions go on with it
         self.l_task = []  # the requests of this session (not the answers), the last ones compared with a new one
         self.flag_question = False
+        self.question = ""  # the question of the assistant that self.request answers ("" for a new task)
         self.flag_calculated = False
 
     def report_text(self) -> str:
@@ -215,17 +219,19 @@ class RockAndRoll:
     def add_log_line(self, line: str):
         self.log = f"{self.log}\n{line}".strip()
 
-    def add_complaint(self, source: str, complaint: str):
+    def add_complaint(self, source: str, complaint: str, details: str = ""):
         """A complaint about the reply to the last request: in the part of
         the report and, for R@R, in the book of the complaints (the
-        assistant writes its own there)."""
+        assistant writes its own there) with the details of the reply for
+        the developers (form_complaint_details)."""
         if not complaint or not is_collecting_complaints():
             return
         line = (f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_request} · {source} "
                 f"(request: \"{' '.join(self.request.split())}\"): {complaint}")
         self.complaints = f"{self.complaints}\n{line}".strip()
         if source == RR_LABEL:
-            self.book.add(RR_LABEL, self.request, complaint,
+            text = f"{complaint} (details: {details})" if details else complaint
+            self.book.add(RR_LABEL, self.request, text,
                           form_context(getattr(self.model, "model_name", "model"), MODE_NAME))
 
     def form_messages(self, reply: Optional[dict]) -> list:
@@ -290,7 +296,10 @@ class RockAndRoll:
             messages.append({"role": "user", "content": RR_REPEATED})
             d_turn = take_json_object(self.chat(messages)) or {}
         if reply is not None:  # about the reply to the last request
-            self.add_complaint(RR_LABEL, take_complaint(d_turn))
+            details = form_complaint_details(self.task, self.request, self.question,
+                                             list(reply.get("tried") or reply.get("actions") or []),
+                                             str(reply.get("data_blocks") or ""))
+            self.add_complaint(RR_LABEL, take_complaint(d_turn), details)
         report = str(d_turn.get("report") or "").strip()
         if report:
             self.analysis = split_report(report)[0]  # the parts of the program stay its own
@@ -306,6 +315,7 @@ class RockAndRoll:
                     "analysis": analysis}
         self.n_request += 1
         self.request = request
+        self.question = str(reply.get("text") or "") if self.flag_question else ""
         if not self.flag_question:
             self.task = request
             self.l_task.append(request)
