@@ -214,7 +214,7 @@ def test_is_answer_tool():
 def test_system_prompt_names_blocks():
     obj = cryspy.str_to_globaln(RCIF)
     prompt = assistant_module.form_system_prompt(obj)
-    assert "1 data blocks: cell" in prompt
+    assert "1 data blocks (path and class; a class name is never a path): data_cell (class DataN)" in prompt
     assert "get_help" in prompt and "refine_parameters" in prompt
     assert "No file is opened" in assistant_module.form_system_prompt(None)
 

@@ -245,10 +245,12 @@ single action "get_recipe" with the name of the recipe that fits. Recipes:
 When no recipe fits such a task, give the single action "{STEP_BY_STEP}" {{}}.{form_write_recipe_rule()}"""
     s_state = "\nNo file is opened now."
     if cryspy_object is not None:
-        l_name = [str(getattr(item, "data_name", type(item).__name__))
-                  for item in getattr(cryspy_object, "items", [])]
-        s_state = (f"\nThe opened file has {len(l_name)} data blocks: "
-                   f"{', '.join(l_name)}." if l_name else "\nThe opened file is empty.")
+        # the paths of the blocks (the arguments "path" of the actions), never
+        # their data names or classes alone: one name for one block
+        l_name = [f"{item.get_name()} (class {type(item).__name__})" if hasattr(item, "get_name")
+                  else type(item).__name__ for item in getattr(cryspy_object, "items", [])]
+        s_state = (f"\nThe opened file has {len(l_name)} data blocks (path and class; a class name is "
+                   f"never a path): {', '.join(l_name)}." if l_name else "\nThe opened file is empty.")
         s_object_recipe = form_object_recipes_text(cryspy_object) if s_recipe else ""
         if s_object_recipe:
             s_recipe += f"\nThe experiments of the opened file and their recipes:\n{s_object_recipe}"
