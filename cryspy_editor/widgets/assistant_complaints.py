@@ -73,6 +73,8 @@ N_MAX_COMPLAINT = 500  # characters of one complaint
 N_MAX_ARGUMENTS = 150  # characters of the arguments of a failed action
 N_MAX_ERROR = 300  # characters of the error of a failed action
 N_MAX_SHOWN = 60  # the last entries of the book shown by @complaints
+N_MAX_QUESTION = 300  # characters of the question of the assistant that R@R answered, in a complaint
+N_MAX_BLOCKS = 10  # data blocks named in a complaint
 N_MAX_COMPLAINTS = 300  # a full book: the collection stops until it is sent and cleared or deleted
 
 COMPLAINT_RULE = ("Add \"complaint\": \"<text>\" only when CrysPy made this request hard for you: an action or "
@@ -270,6 +272,46 @@ def form_attempts(l_action: list) -> List[str]:
     if l_failed:
         l_out.append(f"tried {'; '.join(l_failed)}; nothing worked")
     return l_out
+
+
+def form_data_blocks_text(cryspy_object) -> str:
+    """The data blocks of the object for a complaint: their paths and
+    classes, and why a block is of no known type (a plain DataN: CrysPy
+    explain_unknown_data_block, when the version has it), so that the
+    developers see what the procedures saw."""
+    try:
+        from cryspy import L_DATA_CLASS
+        from cryspy.B_parent_classes.attributes import explain_unknown_data_block
+    except ImportError:  # older CrysPy
+        L_DATA_CLASS, explain_unknown_data_block = [], None
+    l_out = []
+    for data in getattr(cryspy_object, "items", []):
+        if not hasattr(data, "data_name") or not hasattr(data, "get_name"):
+            continue
+        s_reason = explain_unknown_data_block(data, L_DATA_CLASS) if explain_unknown_data_block else ""
+        l_out.append(f"{data.get_name()} (class {type(data).__name__}{': ' + s_reason if s_reason else ''})")
+    if len(l_out) > N_MAX_BLOCKS:
+        l_out = l_out[:N_MAX_BLOCKS] + [f"... ({len(l_out)} blocks)"]
+    return ", ".join(l_out)
+
+
+def form_complaint_details(task: str, request: str, question: str, l_action: list, data_blocks: str) -> str:
+    """What a complaint of R@R is about, for the developers: the request
+    being worked on, the question of the assistant that the last request
+    answered ("yes" says nothing alone), the failed actions of the reply
+    (form_attempts) and the data blocks with their classes."""
+    l_out = []
+    if task and " ".join(task.split()) != " ".join(request.split()):
+        l_out.append(f"task: \"{' '.join(task.split())}\"")
+    if question:
+        s_question = " ".join(str(question).split())
+        if len(s_question) > N_MAX_QUESTION:
+            s_question = s_question[:N_MAX_QUESTION - 3] + "..."
+        l_out.append(f"the request answered the question: \"{s_question}\"")
+    l_out.extend(form_attempts(l_action))
+    if data_blocks:
+        l_out.append(f"data blocks: {data_blocks}")
+    return "; ".join(l_out)
 
 
 def form_context(model_name: str, mode: str) -> str:

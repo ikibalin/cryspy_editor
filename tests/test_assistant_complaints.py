@@ -18,6 +18,8 @@ from cryspy_editor.widgets.assistant_complaints import (
     DEVELOPER_EMAIL,
     KEY_COMPLAINTS_BOOK,
     form_attempts,
+    form_complaint_details,
+    form_data_blocks_text,
     form_mail_url,
     has_book,
     read_book,
@@ -36,7 +38,7 @@ from cryspy_editor.widgets.assistant_report import (
 )
 from cryspy_editor.widgets.assistant_rock_and_roll import RockAndRoll
 
-from test_assistant import RCIF, make_assistant, make_model, reply
+from test_assistant import RCIF, RCIF_CRYSTAL, make_assistant, make_model, reply
 from test_assistant_agent import step
 from test_assistant_rock_and_roll import turn
 
@@ -387,3 +389,77 @@ def test_github_issue_of_the_book(qapp, monkeypatch, book_on):
     monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *args: QtWidgets.QMessageBox.Yes)
     dialog.open_issue()
     assert len(l_url) == 1 and l_url[0].startswith(GITHUB_NEW_ISSUE)
+
+
+MEASURED_ALONE = """global_
+
+data_pnpd
+loop_
+_pd_meas_2theta
+_pd_meas_intensity_plus
+_pd_meas_intensity_plus_sigma
+_pd_meas_intensity_minus
+_pd_meas_intensity_minus_sigma
+10.0 100.0 10.0 90.0 9.5
+10.2 120.0 11.0 95.0 9.7
+"""
+
+
+def test_data_blocks_of_a_complaint_have_paths_and_classes():
+    obj = cryspy.str_to_globaln(RCIF_CRYSTAL)
+    assert form_data_blocks_text(obj) == f"{obj.items[0].get_name()} (class Crystal)"
+    assert form_data_blocks_text(None) == ""
+    text = form_data_blocks_text(cryspy.str_to_globaln(MEASURED_ALONE))
+    assert text.startswith("data_pnpd (class DataN")
+    try:  # a CrysPy that says why a block is of no known type
+        from cryspy.B_parent_classes.attributes import explain_unknown_data_block  # noqa: F401
+    except ImportError:
+        return
+    assert "as Pd it lacks setup" in text
+
+
+def test_details_of_a_complaint():
+    l_action = [("show_item", {"path": "ReportMd"}, "Error: 'ReportMd' is not found."),
+                ("show_item", {"path": "report_md"}, "_report_md ...")]
+    details = form_complaint_details("Index the peaks of pnpd.", "yes", "Should I index the data block pnpd?",
+                                     l_action, "data_pnpd (class DataN)")
+    assert details == ('task: "Index the peaks of pnpd."; the request answered the question: '
+                       '"Should I index the data block pnpd?"; tried `show_item` {"path": "ReportMd"}: '
+                       "Error: 'ReportMd' is not found.; worked: `show_item` {\"path\": \"report_md\"}; "
+                       "data blocks: data_pnpd (class DataN)")
+    # a new task: the request is the task and no question is named
+    assert form_complaint_details("Refine.", "Refine.", "", [], "") == ""
+
+
+def test_rock_and_roll_complaint_has_the_details_of_the_reply(book_on):
+    """A complaint after "yes" says what was asked, what failed and which
+    data blocks the procedures saw: the developers reproduce the cause."""
+    model = make_model([turn("Index the peaks of pnpd."),
+                        turn("yes"),
+                        json.dumps({"analysis": "It failed.", "report_add": "", "request": "Stop indexing.",
+                                    "complaint": "Indexing did not run."})])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    rock_and_roll.next_turn({"text": "Should I index the data block pnpd?", "question": True})
+    error = "Error: indexing needs a 1D powder experiment (pd)."
+    rock_and_roll.next_turn({"text": error, "tried": [("run_procedure", {"name": "index_powder_pattern"}, error)],
+                             "data_blocks": "data_pnpd (class DataN: as Pd it lacks setup)"})
+    line = next(line for line in rock_and_roll.book.take_lines() if "Indexing did not run." in line)
+    assert '(request: "yes")' in line
+    assert 'task: "Index the peaks of pnpd."' in line
+    assert 'the request answered the question: "Should I index the data block pnpd?"' in line
+    assert f'tried `run_procedure` {{"name": "index_powder_pattern"}}: {error}; nothing worked' in line
+    assert "data blocks: data_pnpd (class DataN: as Pd it lacks setup)" in line
+    # the report of the person keeps the complaint itself
+    assert "details" not in take_report_complaints(rock_and_roll.report_text())
+
+
+def test_reply_of_the_assistant_keeps_the_corrected_failures():
+    obj = cryspy.str_to_globaln(RCIF)
+    assistant = make_assistant([
+        reply(("set_parameter", {"path": "nothing", "value": 6})),
+        reply(("set_parameter", {"path": "cell.length_b", "value": 6})),
+    ])
+    result = assistant.ask("set b to 6", obj)
+    assert [arguments["path"] for _, arguments, _ in result["tried"]] == ["nothing", "cell.length_b"]
+    assert [arguments["path"] for _, arguments, _ in result["actions"]] == ["cell.length_b"]
