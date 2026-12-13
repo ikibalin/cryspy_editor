@@ -26,9 +26,6 @@ from cryspy_editor.widgets.assistant_models import (
     SOURCE_OPENAI,
 )
 
-pytestmark = pytest.mark.skipif(not assistant_documents.FLAG_DOCUMENTS,
-                                reason="CrysPy without the search in documents")
-
 TEXT_EXTINCTION = "The extinction of strong reflections of TbTe3 is described by the Becker-Coppens model."
 TEXT_MAGNETIC = "The magnetic moments of Tb order along the c axis below 5.4 K."
 
@@ -36,9 +33,8 @@ TEXT_MAGNETIC = "The magnetic moments of Tb order along the c axis below 5.4 K."
 @pytest.fixture(autouse=True)
 def no_documents():
     yield
-    if assistant_documents.FLAG_DOCUMENTS:
-        cryspy.set_document_folder(None)
-        cryspy.set_document_embedding(None)
+    cryspy.set_document_folder(None)
+    cryspy.set_document_embedding(None)
     assistant_documents.close_embedding()
 
 

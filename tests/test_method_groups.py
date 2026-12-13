@@ -5,7 +5,6 @@ from types import FunctionType
 
 import cryspy
 
-from cryspy_editor import method_groups
 from cryspy_editor.method_groups import MIN_METHODS_IN_SUBMENU, group_methods
 
 
@@ -43,13 +42,6 @@ def test_default_threshold():
     assert group_methods(d_method) == [("Calculate", names)]
     del d_method[names[-1]]
     assert group_methods(d_method) == [(None, names[:-1])]
-
-
-def test_fallback_without_cryspy_menus(monkeypatch):
-    """CrysPy before group_methods_for_menu: groups by the first word."""
-    monkeypatch.setattr(method_groups, "_group_methods_for_menu", None)
-    test_submenu_only_for_many_methods()
-    test_default_threshold()
 
 
 def test_each_method_once():

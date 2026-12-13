@@ -31,9 +31,6 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
 
 from test_assistant import RCIF, make_assistant, make_model, reply
 
-# ReportMd and AssistantTool.flag_outside_object came in the same CrysPy (ikibalin/cryspy#239)
-need_report_md = pytest.mark.skipif(not hasattr(cryspy, "ReportMd"),
-                                    reason="CrysPy without the item _report_md (ReportMd)")
 
 F_POWDER = os.path.join(os.path.dirname(__file__), "..", "examples", "Fe3O4_5T_powder_1d", "main.rcif")
 
@@ -196,7 +193,6 @@ def test_stop_without_a_request_after_the_limit_and_a_long_memory():
     assert RR_LONG_MEMORY.format(n=6000) in prompt and len(prompt) < 9000
 
 
-@need_report_md
 def test_tools_outside_the_object_are_errors_in_rock_and_roll():
     assistant = make_assistant([])
     obj = cryspy.str_to_globaln(RCIF)
@@ -234,7 +230,6 @@ def chat(qapp, monkeypatch):
         window.deleteLater()
 
 
-@need_report_md
 def test_rock_and_roll_asks_the_assistant_like_a_person(chat):
     window, obj = chat([
         turn("Set the cell length a to 5.5.", report_add="# Analysis report\n\nThe cell is checked."),
@@ -260,7 +255,6 @@ def test_rock_and_roll_asks_the_assistant_like_a_person(chat):
     assert window.assistant.flag_rock_and_roll is False and not window.button_stop.isEnabled()
 
 
-@need_report_md
 def test_rock_and_roll_answers_the_questions_of_the_assistant(chat):
     window, obj = chat([
         turn("Set the cell length a to 5.5."),
@@ -276,7 +270,6 @@ def test_rock_and_roll_answers_the_questions_of_the_assistant(chat):
     assert "asks a question" in take_report_text(obj)
 
 
-@need_report_md
 def test_stop_of_the_person_ends_rock_and_roll_after_the_running_step(chat):
     window, obj = chat([turn("Calculate the model.")])
     window.flag_hold = True
@@ -292,7 +285,6 @@ def test_stop_of_the_person_ends_rock_and_roll_after_the_running_step(chat):
     assert "stopped: Stopped by the person." in take_report_text(obj)
 
 
-@need_report_md
 def test_figures_of_the_calculated_object_stay_in_the_saved_file(chat, tmp_path):
     window, obj = chat([turn("Calculate the model."), reply(("calculate", {})),
                         turn(report_add="# Analysis report\n\nCalculated.", stop="Done.")],
@@ -365,7 +357,6 @@ def test_modes_in_the_window(qapp, monkeypatch):
     assert take_saved_mode({}) == MODE_ACT
 
 
-@need_report_md
 def test_window_writes_the_report_and_renews_its_view_at_most_once_in_an_interval(qapp):
     from cryspy_editor.widgets.ui_assistant import AssistantWindow
     obj = cryspy.str_to_globaln(RCIF)
@@ -388,7 +379,6 @@ def test_window_writes_the_report_and_renews_its_view_at_most_once_in_an_interva
         window.deleteLater()
 
 
-@need_report_md
 def test_main_window_renews_only_the_view_that_shows_the_report(editor_window, monkeypatch):
     from cryspy_editor.ceditor import take_item
     main_window = editor_window
@@ -412,7 +402,6 @@ def test_main_window_renews_only_the_view_that_shows_the_report(editor_window, m
         assert l_call[-1] == ("tabs", way)
 
 
-@need_report_md
 def test_rock_and_roll_in_real_threads(qapp):
     """Every step starts a thread from the result of the step before: the
     old thread ends first, only the current one makes the window free."""

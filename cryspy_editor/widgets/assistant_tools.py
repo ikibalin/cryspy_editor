@@ -343,11 +343,10 @@ def form_approval_dialog(name: str, cryspy_object, arguments: dict,
 def suggest_requests(cryspy_object) -> list:
     """[(label, request)] proposed as buttons on an empty chat: made by
     CrysPy from the object (cryspy.suggest_assistant_requests), or the
-    same few for every object with an older CrysPy."""
-    suggest = getattr(cryspy, "suggest_assistant_requests", None)
-    if suggest is not None:
-        try:
-            return [(str(item["label"]), str(item["request"])) for item in suggest(cryspy_object)]
-        except Exception:  # a proposal must never break the chat
-            pass
+    same few for every object when they cannot be formed."""
+    try:
+        return [(str(item["label"]), str(item["request"]))
+                for item in cryspy.suggest_assistant_requests(cryspy_object)]
+    except Exception:  # a proposal must never break the chat
+        pass
     return [("Summarize the data", "@summarize_object"), ("What can you do?", "What can you do?")]

@@ -4,7 +4,6 @@ _report_md of CrysPy, so they run with any CrysPy)."""
 import base64
 
 import cryspy
-import pytest
 
 from cryspy_editor.widgets.assistant_report import (
     FIGURES_HEADING,
@@ -59,7 +58,6 @@ def test_report_language():
     assert take_report_language("Le facteur d'échelle a été affiné, le décalage reste à vérifier.") != "English"
 
 
-@pytest.mark.skipif(not hasattr(cryspy, "md_to_html"), reason="CrysPy without md_to_html")
 def test_view_shows_images_of_the_report(qapp):
     """The View tab is a QLabel with the html of md_to_html: Qt decodes the
     data:image/png;base64 images itself (QtGui, the same on every platform)."""

@@ -28,9 +28,6 @@ from cryspy_editor.widgets.assistant_models import (
     _request_json,
 )
 
-# CrysPy with the search in documents (newer than 0.20)
-FLAG_DOCUMENTS = hasattr(cryspy, "set_document_folder")
-
 SOURCE_NONE = "none"
 D_EMBEDDING_SOURCE_NAMES = {
     SOURCE_NONE: "No embedding model: search by words only (BM25)",
@@ -159,8 +156,6 @@ def init_documents(d_setup: dict) -> str:
     """Give CrysPy the folder of the documents and the embedding model of
     the settings. Returns an error text ("" when all is fine): a wrong
     embedding model leaves the search by words."""
-    if not FLAG_DOCUMENTS:
-        return ""
     close_embedding()
     folder = str(d_setup.get(KEY_FOLDER, "") or "")
     cryspy.set_document_folder(folder if folder else None, cache_folder=take_index_folder())
@@ -187,8 +182,6 @@ def close_embedding():
 
 def take_document_folder() -> str | None:
     """The folder CrysPy searches in (it may be given in the chat)."""
-    if not FLAG_DOCUMENTS:
-        return None
     from cryspy.assistant import take_document_folder as take_folder
     return take_folder()
 
