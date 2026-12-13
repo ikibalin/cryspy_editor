@@ -4,7 +4,6 @@ The action is triggered inside menu.exec_ of the context menu, as when the
 user clicks it. The old slot took the class from self.sender(), which there
 is the object panel: AttributeError in a slot, and Qt closed the editor.
 """
-import os
 
 import cryspy
 import pytest
@@ -12,9 +11,7 @@ from PyQt5 import QtCore, QtWidgets
 
 from cryspy_editor.widgets import w_structure_view
 
-F_CRYSTAL = os.path.join(
-    os.path.dirname(cryspy.__file__), "procedure_simulation",
-    "crystal_Ho2Ti2O7.rcif")
+F_CRYSTAL = cryspy.find_example_file("crystal_Ho2Ti2O7.rcif")
 
 
 class FakeWebView(QtWidgets.QWidget):

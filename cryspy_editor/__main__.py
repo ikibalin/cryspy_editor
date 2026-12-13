@@ -44,11 +44,9 @@ def self_test() -> int:
     import cryspy
 
     print(f"CrysPy Editor {__version__}, CrysPy {cryspy.__version__}")
-    dir_simulation = os.path.join(
-        os.path.dirname(cryspy.__file__), "procedure_simulation")
     l_text = []
     for f_name in ("crystal_Ho2Ti2O7.rcif", "diffrn_sc.rcif"):
-        with open(os.path.join(dir_simulation, f_name), "r") as fid:
+        with open(cryspy.find_example_file(f_name), "r") as fid:
             l_text.append(fid.read())
     obj_global = cryspy.str_to_globaln("global_test\n" + "\n".join(l_text))
     d_out = cryspy.rhochi_no_refinement(obj_global)

@@ -1,6 +1,6 @@
 """CrysPy Editor uses only the public names of CrysPy: `cryspy` and
 `cryspy.assistant`. The inner modules (`cryspy.procedure_assistant.recipes`,
-`cryspy.A_functions_base.unit_cell`, ...) are renamed by CrysPy."""
+`cryspy.A_functions_base.unit_cell`, ...) and folders are renamed by CrysPy."""
 import ast
 import importlib.util
 import os
@@ -14,6 +14,12 @@ PUBLIC_MODULES = ("cryspy", "cryspy.assistant")
 def take_python_files() -> list[str]:
     return sorted(os.path.join(root, name) for root, _, l_name in os.walk(DIR_EDITOR)
                   for name in l_name if name.endswith(".py"))
+
+
+def take_test_files() -> list[str]:
+    dir_tests = os.path.dirname(os.path.abspath(__file__))
+    return sorted(os.path.join(dir_tests, name) for name in os.listdir(dir_tests)
+                  if name.endswith(".py"))
 
 
 def take_inner_cryspy_modules(path: str) -> list[str]:
@@ -36,3 +42,20 @@ def take_inner_cryspy_modules(path: str) -> list[str]:
 @pytest.mark.parametrize("path", take_python_files(), ids=lambda path: os.path.relpath(path, DIR_EDITOR))
 def test_only_public_modules_of_cryspy_are_imported(path):
     assert take_inner_cryspy_modules(path) == []
+
+
+def take_paths_into_cryspy(path: str) -> list[int]:
+    """Lines of the file that use cryspy.__file__ (the folders of CrysPy)."""
+    with open(path, encoding="utf-8") as fid:
+        tree = ast.parse(fid.read())
+    return [node.lineno for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr == "__file__"
+            and isinstance(node.value, ast.Name) and node.value.id == "cryspy"]
+
+
+@pytest.mark.parametrize("path", take_python_files() + take_test_files(),
+                         ids=lambda path: os.path.relpath(path, os.path.dirname(DIR_EDITOR)))
+def test_no_path_into_the_folders_of_cryspy(path):
+    """Files of CrysPy are taken by its functions (cryspy.find_example_file):
+    its folders are renamed by CrysPy."""
+    assert take_paths_into_cryspy(path) == []

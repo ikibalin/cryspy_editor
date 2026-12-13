@@ -4,7 +4,6 @@ Without the handler PyQt5 aborts the program on an exception in a slot
 (as after a failed refinement: ValueError in str() of a loop with nan
 sigmas, inside end_calculations).
 """
-import os
 import threading
 
 import cryspy
@@ -14,9 +13,7 @@ from PyQt5 import QtCore, QtWidgets
 from cryspy_editor import error_guard
 from cryspy_editor.widgets import w_structure_view
 
-F_CRYSTAL = os.path.join(
-    os.path.dirname(cryspy.__file__), "procedure_simulation",
-    "crystal_Ho2Ti2O7.rcif")
+F_CRYSTAL = cryspy.find_example_file("crystal_Ho2Ti2O7.rcif")
 
 
 class FakeWebView(QtWidgets.QWidget):

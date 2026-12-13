@@ -15,9 +15,7 @@ pytestmark = pytest.mark.skipif(
     w_structure_view.StructureViewSettings is None,
     reason="CrysPy without the 3D view")
 
-F_CRYSTAL = os.path.join(
-    os.path.dirname(cryspy.__file__), "procedure_simulation",
-    "crystal_Ho2Ti2O7.rcif")
+F_CRYSTAL = cryspy.find_example_file("crystal_Ho2Ti2O7.rcif")
 
 
 class FakeWebView(QtWidgets.QWidget):
