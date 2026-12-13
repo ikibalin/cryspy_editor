@@ -5,6 +5,9 @@ length, without Qt.
   was trained with, layers, attention heads), read without llama.cpp.
 - take_context_range: the context the model accepts, how much of it fits in
   the memory of this computer and the recommended value.
+- load_gguf_model: Llama of llama-cpp-python for a GGUF file; when it
+  cannot be loaded, the error says why (form_gguf_load_error), taken from
+  the log of llama.cpp that verbose=False hides.
 - take_gguf_thinking, take_ollama_capabilities: whether the model can think
   before it answers (qwen3, deepseek-r1, ...), and recommend_max_tokens:
   the answer length for it, the thinking included. The thinking is limited
@@ -17,8 +20,10 @@ length, without Qt.
   assistant and the agent work with it as with a local GGUF file. Only the
   standard library is used (urllib): no new packages.
 """
+import ctypes
 import json
 import os
+import re
 import struct
 import urllib.error
 import urllib.request
@@ -111,6 +116,76 @@ def flag_thinking_template(chat_template) -> bool:
     """True for the chat template of a thinking model (qwen3, deepseek-r1,
     ...): it knows the <think> block."""
     return isinstance(chat_template, str) and ("<think>" in chat_template or "enable_thinking" in chat_template)
+
+
+# lines of the llama.cpp log that tell why a model is not loaded
+RE_LOG_ERROR = re.compile(r"error|fail|invalid|unknown|corrupt|not within|unable", re.IGNORECASE)
+N_LOG_LINES = 5
+HINT_OTHER_RUNNER = ("or run the model in the server of llama.cpp (llama-server -m <file> --port 8080, "
+                     "then OpenAI-compatible server http://localhost:8080/v1 in Source of the model), "
+                     "which knows new models first, or in Ollama or LM Studio")
+
+
+def form_gguf_load_error(model_path: str, log_text: str, llama_version: str) -> str:
+    """Message for a GGUF model that llama-cpp-python cannot load: the reason
+    found in the log of llama.cpp (an architecture or a quantization newer
+    than this llama.cpp, an incomplete file, not enough memory), what to do,
+    and the lines of the log about the error."""
+    name = os.path.basename(model_path)
+    try:
+        arch = read_gguf_metadata(model_path).get("architecture", "unknown")
+    except (OSError, ValueError, struct.error) as error:
+        return (f"The file '{name}' cannot be read as a GGUF model ({error}). "
+                "It is damaged, incomplete or not a GGUF model: download it again.")
+    log_lower = log_text.lower()
+    if "unknown model architecture" in log_lower:
+        s_reason = (f"The architecture '{arch}' of the model is unknown to llama-cpp-python "
+                    f"{llama_version}: the model is newer than this version of llama.cpp.")
+        s_hint = (f"Update llama-cpp-python (pip install --upgrade llama-cpp-python), {HINT_OTHER_RUNNER}, "
+                  "or take a model of a well-known architecture (qwen3, llama, gemma3).")
+    elif "not within the file bounds" in log_lower or "incomplete" in log_lower:
+        s_reason = "The file is incomplete: the download was interrupted or the disk is full."
+        s_hint = "Download the model again and compare its size with the size given on the download page."
+    elif "invalid ggml type" in log_lower or "unknown type" in log_lower:
+        s_reason = (f"The quantization of the model is unknown to llama-cpp-python {llama_version}.")
+        s_hint = (f"Update llama-cpp-python (pip install --upgrade llama-cpp-python), {HINT_OTHER_RUNNER}, "
+                  "or take a usual quantization (Q4_K_M, Q5_K_M, Q8_0).")
+    elif "allocate" in log_lower or "out of memory" in log_lower:
+        s_reason = "There is not enough memory for the model."
+        s_hint = ("Take a smaller model or a stronger quantization, close other programs, "
+                  "or set fewer GPU layers in the settings.")
+    else:
+        s_reason = f"llama.cpp in llama-cpp-python {llama_version} did not load the model."
+        s_hint = f"Update llama-cpp-python (pip install --upgrade llama-cpp-python) {HINT_OTHER_RUNNER}."
+    text = f"The model '{name}' (architecture '{arch}') is not loaded.\n{s_reason}\n{s_hint}"
+    l_line = [line.strip() for line in log_text.splitlines() if RE_LOG_ERROR.search(line)]
+    if len(l_line) > 0:
+        text += "\nThe log of llama.cpp:\n" + "\n".join(l_line[-N_LOG_LINES:])
+    return text
+
+
+def load_gguf_model(model_path: str, **kwargs):
+    """Llama of llama-cpp-python for the GGUF file (keyword arguments of
+    Llama). llama.cpp tells why a model is not loaded only in its log,
+    hidden by verbose=False: the log is kept while the model loads, and a
+    failure raises ValueError with form_gguf_load_error."""
+    import llama_cpp
+    l_text = []
+
+    @llama_cpp.llama_log_callback
+    def log_callback(level, text, user_data):
+        l_text.append(text.decode("utf-8", errors="replace"))
+
+    llama_cpp.llama_log_set(log_callback, ctypes.c_void_p(0))
+    try:
+        return llama_cpp.Llama(model_path=model_path, verbose=False, **kwargs)
+    except ValueError as error:
+        message = form_gguf_load_error(model_path, "".join(l_text), getattr(llama_cpp, "__version__", "?"))
+        raise ValueError(message) from error
+    finally:  # the callback of llama-cpp-python, which prints the log when verbose=True
+        callback_default = getattr(getattr(llama_cpp, "_logger", None), "llama_log_callback", None)
+        if callback_default is not None:
+            llama_cpp.llama_log_set(callback_default, ctypes.c_void_p(0))
 
 
 def take_gguf_thinking(file_name: str) -> bool:

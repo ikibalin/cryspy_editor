@@ -1,8 +1,11 @@
 """Context length from the model and models of Ollama or another server."""
+import ctypes
 import json
 import struct
+import sys
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -16,6 +19,8 @@ from cryspy_editor.widgets.assistant_models import (
     calc_kv_bytes_per_token,
     create_model,
     form_context_text,
+    form_gguf_load_error,
+    load_gguf_model,
     read_gguf_metadata,
     recommend_max_tokens,
     split_thinking,
@@ -63,6 +68,63 @@ def test_gguf_metadata(tmp_path):
     write_gguf(f_thinking, D_QWEN_7B, "{{- '<think>' }}{{ message.content }}")
     assert read_gguf_metadata(str(f_thinking))["chat_template"].startswith("{{")
     assert take_gguf_thinking(str(f_thinking))
+
+
+# the log of llama.cpp when a model is not loaded (llama_model_load)
+LOG_UNKNOWN_ARCH = (  # MiniCPM5-15B-A2.5B-Q4_K_M.gguf on Apple M4
+    "llama_model_loader: - kv   0:                       general.architecture str              = minicpm5_moe\n"
+    "print_info: file size   = 9.10 GiB (5.21 BPW) \n"
+    "llama_model_load: error loading model: unknown model architecture: 'minicpm5_moe'\n"
+    "llama_model_load_from_file_impl: failed to load model\n")
+LOG_INCOMPLETE = (
+    "llama_model_load: error loading model: tensor 'blk.30.ffn_down.weight' data is not within "
+    "the file bounds, model is corrupted or incomplete\n")
+LOG_MEMORY = "ggml_metal_buffer_init: error: failed to allocate buffer, size = 9000.00 MiB\n"
+
+
+def test_gguf_load_error_says_why(tmp_path):
+    f_model = tmp_path / "MiniCPM5-Q4_K_M.gguf"
+    write_gguf(f_model, {"architecture": "minicpm5_moe", "context_length": 32768})
+    text = form_gguf_load_error(str(f_model), LOG_UNKNOWN_ARCH, "0.3.16")
+    assert "architecture 'minicpm5_moe' of the model is unknown to llama-cpp-python 0.3.16" in text
+    assert "pip install --upgrade llama-cpp-python" in text and "llama-server" in text
+    assert "unknown model architecture: 'minicpm5_moe'" in text
+    assert "general.architecture" not in text  # only the lines about the error
+    assert "file is incomplete" in form_gguf_load_error(str(f_model), LOG_INCOMPLETE, "0.3.16")
+    assert "not enough memory" in form_gguf_load_error(str(f_model), LOG_MEMORY, "0.3.16")
+    text = form_gguf_load_error(str(f_model), "", "0.3.16")
+    assert "did not load the model" in text and "log of llama.cpp" not in text
+    f_text = tmp_path / "text.gguf"
+    f_text.write_text("<html>not a model</html>")
+    assert "download it again" in form_gguf_load_error(str(f_text), "", "0.3.16")
+
+
+def test_load_gguf_model_keeps_the_log(tmp_path, monkeypatch):
+    """llama-cpp-python raises 'Failed to load model from file' and the
+    reason is only in the log of llama.cpp: it goes into the error."""
+    f_model = tmp_path / "model.gguf"
+    write_gguf(f_model, {"architecture": "minicpm5_moe", "context_length": 32768})
+    fake = types.ModuleType("llama_cpp")
+    fake.__version__ = "0.3.16"
+    fake.llama_log_callback = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p)
+    l_callback = []
+    fake.llama_log_set = lambda callback, user_data: l_callback.append(callback)
+    default_callback = fake.llama_log_callback(lambda level, text, user_data: None)
+    fake._logger = types.SimpleNamespace(llama_log_callback=default_callback)
+
+    class Llama:
+        def __init__(self, model_path, verbose=True, **kwargs):
+            assert not verbose
+            for line in LOG_UNKNOWN_ARCH.splitlines(keepends=True):
+                l_callback[-1](3, line.encode("utf-8"), None)
+            raise ValueError(f"Failed to load model from file: {model_path}")
+
+    fake.Llama = Llama
+    monkeypatch.setitem(sys.modules, "llama_cpp", fake)
+    with pytest.raises(ValueError, match="unknown to llama-cpp-python 0.3.16") as info:
+        load_gguf_model(str(f_model), n_ctx=4096)
+    assert "unknown model architecture: 'minicpm5_moe'" in str(info.value)
+    assert l_callback[-1] is default_callback  # the log of llama-cpp-python is given back
 
 
 def test_thinking_and_answer_length():

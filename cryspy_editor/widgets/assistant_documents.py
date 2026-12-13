@@ -112,9 +112,9 @@ class GgufEmbedding:
 
     def __call__(self, l_text: list[str]) -> list[list[float]]:
         if self.llm is None:
-            from llama_cpp import Llama
-            self.llm = Llama(model_path=self.model_path, embedding=True, n_ctx=GGUF_CONTEXT,
-                             n_batch=GGUF_CONTEXT, verbose=False)
+            from cryspy_editor.widgets.assistant_models import load_gguf_model
+            self.llm = load_gguf_model(self.model_path, embedding=True, n_ctx=GGUF_CONTEXT,
+                                       n_batch=GGUF_CONTEXT)
         return self.llm.embed(l_text, truncate=True)
 
     def close(self):
