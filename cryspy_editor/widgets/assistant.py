@@ -564,13 +564,12 @@ class LocalModel:
         if n_threads <= 0:
             n_threads = max(1, (os.cpu_count() or 2) - 1)
         self.model_path = model_path
-        from cryspy_editor.widgets.assistant_models import take_gguf_thinking
+        from cryspy_editor.widgets.assistant_models import load_gguf_model, take_gguf_thinking
         self.flag_thinking_model = take_gguf_thinking(model_path)
         self.on_thinking = None  # set by the window: see ServerModel
-        self.llm = Llama(
-            model_path=model_path, n_ctx=self.settings["n_ctx"],
-            n_threads=n_threads, n_gpu_layers=self.settings["n_gpu_layers"],
-            verbose=False)
+        self.llm = load_gguf_model(
+            model_path, n_ctx=self.settings["n_ctx"],
+            n_threads=n_threads, n_gpu_layers=self.settings["n_gpu_layers"])
 
     @property
     def model_name(self) -> str:
