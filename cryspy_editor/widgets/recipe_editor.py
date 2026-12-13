@@ -1,6 +1,6 @@
 """Window to read, write and edit the recipes of the AI assistant.
 
-A recipe is a text file of CrysPy (cryspy.procedure_assistant.recipes):
+A recipe is a text file of CrysPy (cryspy.assistant, recipes):
 the steps of a typical analysis that the assistant follows one action at a
 time. The recipes of CrysPy are read only; saving one of them writes a copy
 in the folder of the user (the settings folder of CrysPy Editor), which
@@ -8,7 +8,7 @@ replaces it. Reading, checking and saving are done by CrysPy.
 """
 import os
 
-from cryspy.procedure_assistant.recipes import set_user_recipe_folder
+from cryspy.assistant import set_user_recipe_folder
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from cryspy_editor.settings import take_config_dir
@@ -48,8 +48,8 @@ class RecipeEditorDialog(QtWidgets.QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        from cryspy.procedure_assistant import recipes
-        self.recipes = recipes
+        from cryspy import assistant
+        self.recipes = assistant
         init_user_recipe_folder()
         self.setWindowTitle(WINDOW_TITLE)
         self.resize(1000, 650)

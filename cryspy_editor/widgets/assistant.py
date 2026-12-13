@@ -434,7 +434,7 @@ def rename_plan_as_new(text: str) -> str:
     """The plan (a recipe) under a name no recipe has: a plan named as a
     recipe of the CookBook would replace it when saved, and would use
     itself when one of its steps is use_recipe of that recipe."""
-    from cryspy.procedure_assistant.recipes import parse_recipe
+    from cryspy.assistant import parse_recipe
     try:
         name = parse_recipe(text).name
     except ValueError:  # check_recipe_text tells what is wrong
@@ -453,7 +453,7 @@ def rename_plan_as_new(text: str) -> str:
 def take_plan_actions(text: str) -> set:
     """Names of the actions of the plan (a recipe), also of the recipes it
     uses (use_recipe), MAX_RECIPE_DEPTH deep."""
-    from cryspy.procedure_assistant.recipes import MAX_RECIPE_DEPTH, parse_recipe, take_recipe
+    from cryspy.assistant import MAX_RECIPE_DEPTH, parse_recipe, take_recipe
     set_action, l_recipe = set(), [parse_recipe(text)]
     for _ in range(MAX_RECIPE_DEPTH + 1):
         l_used = []
@@ -674,19 +674,16 @@ def form_steps_not_done(l_step: list, cryspy_object=None) -> list:
     end of the work before the last step is seen and not claimed as done;
     the conditions written with kinds of experiments are checked on the
     object."""
-    from cryspy.procedure_assistant import recipes
-    find = getattr(recipes, "find_steps_not_done", None)  # CrysPy newer than 0.21
-    if find is None:
-        return []
+    from cryspy.assistant import find_steps_not_done, take_recipe
     l_done = [(action, arguments) for _, action, arguments, _ in l_step]
     l_name = dict.fromkeys(str(arguments.get("name", "")) for _, action, arguments, result in l_step
                            if action in ("get_recipe", "use_recipe") and not str(result).startswith("Error"))
     ls_out = []
     for name in l_name:
-        recipe = recipes.take_recipe(name) if name else None
+        recipe = take_recipe(name) if name else None
         if recipe is None:
             continue
-        l_always, l_condition = find(recipe, l_done, cryspy_object)
+        l_always, l_condition = find_steps_not_done(recipe, l_done, cryspy_object)
         if l_always:
             ls_out.append(STEPS_NOT_DONE.format(recipe=name, steps=", ".join(l_always)))
         if l_condition:
@@ -1098,7 +1095,7 @@ class Assistant:
         The rule and the request come first and the format of a recipe
         last: a message too long for the context is cut from its end
         (fit_messages), and the rule and the request must stay."""
-        from cryspy.procedure_assistant.recipes import S_RECIPE_FORMAT
+        from cryspy.assistant import S_RECIPE_FORMAT
         self.flag_stop = False
         request_en = translate_to_english(self.model, question)
         l_action = [name for name in D_TOOLS if take_action_class(name) == "read" and name != "save_recipe"]
@@ -1119,7 +1116,7 @@ class Assistant:
         """(text for the user, flag_plan) of the final answer of the agent
         of the plan: the recipe in it is checked (check_recipe_text) and kept
         as self.plan when it is correct."""
-        from cryspy.procedure_assistant.recipes import check_recipe_text, parse_recipe
+        from cryspy.assistant import check_recipe_text, parse_recipe
         match = RE_RECIPE_START.search(answer)
         if match is None:
             return f"Error: the answer has no plan in the format of a recipe.\n{answer}".rstrip(), False

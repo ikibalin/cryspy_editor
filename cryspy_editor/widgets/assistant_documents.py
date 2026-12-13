@@ -1,7 +1,7 @@
 """Documents of the user for the AI assistant (retrieval-augmented
 generation), without Qt.
 
-The search is done by CrysPy (cryspy.procedure_assistant.documents: the
+The search is done by CrysPy (the documents of cryspy.assistant: the
 fragments, BM25, the cache of the index, the tools search_documents,
 list_documents and index_documents); CrysPy Editor gives it the folder
 of the user, the cache folder in the settings folder and, optionally, the
@@ -27,9 +27,6 @@ from cryspy_editor.widgets.assistant_models import (
     SOURCE_OPENAI,
     _request_json,
 )
-
-# CrysPy with the search in documents (newer than 0.20)
-FLAG_DOCUMENTS = hasattr(cryspy, "set_document_folder")
 
 SOURCE_NONE = "none"
 D_EMBEDDING_SOURCE_NAMES = {
@@ -159,8 +156,6 @@ def init_documents(d_setup: dict) -> str:
     """Give CrysPy the folder of the documents and the embedding model of
     the settings. Returns an error text ("" when all is fine): a wrong
     embedding model leaves the search by words."""
-    if not FLAG_DOCUMENTS:
-        return ""
     close_embedding()
     folder = str(d_setup.get(KEY_FOLDER, "") or "")
     cryspy.set_document_folder(folder if folder else None, cache_folder=take_index_folder())
@@ -187,16 +182,14 @@ def close_embedding():
 
 def take_document_folder() -> str | None:
     """The folder CrysPy searches in (it may be given in the chat)."""
-    if not FLAG_DOCUMENTS:
-        return None
-    from cryspy.procedure_assistant.documents import take_document_folder as take_folder
+    from cryspy.assistant import take_document_folder as take_folder
     return take_folder()
 
 
 def update_index(progress: Callable | None = None) -> str:
     """Read the changed documents and make the vectors: the text of the
     tool index_documents of CrysPy."""
-    from cryspy.procedure_assistant.tools_documents import tool_index_documents
+    from cryspy.assistant import tool_index_documents
     return tool_index_documents(None, progress=progress)
 
 

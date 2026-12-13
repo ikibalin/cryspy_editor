@@ -49,14 +49,6 @@ EXPERIMENT_CLASSES = ("Pd", "Pd2d", "TOF", "Diffrn")  # data blocks of the exper
 CALCULATION_ACTIONS = ("calculate", "refine", "refine_one_by_one", "profile_matching", "undo_refinement")
 
 
-def is_report_supported() -> bool:
-    """CrysPy knows the item _report_md (ReportMd, newer than 0.21)."""
-    try:
-        return isinstance(cryspy.ReportMd, type)
-    except AttributeError:
-        return False
-
-
 def take_report_text(cryspy_object) -> str:
     """The Markdown of _report_md of the object; "" when there is none."""
     item = None if cryspy_object is None else cryspy_object[REPORT_NAME]
@@ -65,17 +57,14 @@ def take_report_text(cryspy_object) -> str:
     return str(item.md)
 
 
-def set_report_text(cryspy_object, text: str) -> bool:
+def set_report_text(cryspy_object, text: str) -> None:
     """Write the report into _report_md of the object (in memory: the file
-    is saved by the user); False when CrysPy has no ReportMd."""
+    is saved by the user)."""
     item = cryspy_object[REPORT_NAME]
     if item is not None:
         item.md = text
-        return True
-    if not is_report_supported():
-        return False
+        return
     cryspy_object.add_items([cryspy.ReportMd(md=text)])
-    return True
 
 
 def split_report(text: str) -> tuple:

@@ -54,7 +54,7 @@ PLAN_COMMANDS = ((RUN_PLAN, "run the last plan of Plan mode step by step"),
 
 def take_recipes() -> list:
     """The recipes of CrysPy (and of the user)."""
-    from cryspy.procedure_assistant.recipes import take_recipes as take_cryspy_recipes
+    from cryspy.assistant import take_recipes as take_cryspy_recipes
     return take_cryspy_recipes()
 
 

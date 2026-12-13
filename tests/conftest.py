@@ -51,8 +51,7 @@ def editor_window(qapp, monkeypatch, tmp_path):
 
     monkeypatch.setattr(w_structure_view, "QWebEngineView", FakeWebView)
     monkeypatch.chdir(tmp_path)
-    f_crystal = os.path.join(os.path.dirname(cryspy.__file__),
-                             "procedure_simulation", "crystal_Ho2Ti2O7.rcif")
+    f_crystal = cryspy.find_example_file("crystal_Ho2Ti2O7.rcif")
     f_name = tmp_path / "crystal.rcif"
     with open(f_crystal, "r") as fid:
         f_name.write_text("global_test\n" + fid.read())

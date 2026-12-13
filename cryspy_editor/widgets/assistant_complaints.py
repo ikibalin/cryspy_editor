@@ -279,16 +279,13 @@ def form_data_blocks_text(cryspy_object) -> str:
     classes, and why a block is of no known type (a plain DataN: CrysPy
     explain_unknown_data_block, when the version has it), so that the
     developers see what the procedures saw."""
-    try:
-        from cryspy import L_DATA_CLASS
-        from cryspy.B_parent_classes.attributes import explain_unknown_data_block
-    except ImportError:  # older CrysPy
-        L_DATA_CLASS, explain_unknown_data_block = [], None
+    from cryspy import L_DATA_CLASS
+    from cryspy.assistant import explain_unknown_data_block
     l_out = []
     for data in getattr(cryspy_object, "items", []):
         if not hasattr(data, "data_name") or not hasattr(data, "get_name"):
             continue
-        s_reason = explain_unknown_data_block(data, L_DATA_CLASS) if explain_unknown_data_block else ""
+        s_reason = explain_unknown_data_block(data, L_DATA_CLASS)
         l_out.append(f"{data.get_name()} (class {type(data).__name__}{': ' + s_reason if s_reason else ''})")
     if len(l_out) > N_MAX_BLOCKS:
         l_out = l_out[:N_MAX_BLOCKS] + [f"... ({len(l_out)} blocks)"]

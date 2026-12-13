@@ -19,7 +19,7 @@ import inspect
 import cryspy
 import numpy
 from cryspy import DataN, GlobalN, ItemN, LoopN
-from cryspy.procedure_assistant.procedures import (
+from cryspy.assistant import (
     describe_procedure,
     find_cif_objects,
     take_procedure_parameters,

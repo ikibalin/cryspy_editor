@@ -50,8 +50,7 @@ from cryspy_editor.widgets.w_editcif import (
     WEditCif, take_value_choices)
 from cryspy_editor.widgets.w_textedit import WTextEdit
 from cryspy_editor.widgets.matplotlib_g import Graph
-from cryspy.procedure_assistant.parameters import take_parameter_records, is_number
-from cryspy.procedure_assistant.procedures import parse_docstring
+from cryspy.assistant import is_number, parse_docstring, take_parameter_records
 from cryspy_editor.widgets.w_structure_view import (
     WStructureView, has_structure_view)
 from cryspy_editor.widgets.cryspy_objects import (

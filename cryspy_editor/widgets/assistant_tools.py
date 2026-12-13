@@ -12,8 +12,13 @@ from typing import Callable, Dict, Optional
 
 import cryspy
 from cryspy import call_assistant_tool
-from cryspy.procedure_assistant.recipes import recipes_as_text
-from cryspy.procedure_assistant.tools import L_ASSISTANT_TOOLS, AssistantTool
+from cryspy.assistant import (
+    L_ASSISTANT_TOOLS,
+    AssistantTool,
+    form_matching_methods_text,
+    form_matching_tools_text,
+    take_recipes,
+)
 
 from cryspy_editor.widgets.assistant_dialog import Dialog, Question, is_no, is_yes, take_first_word
 from cryspy_editor.widgets.assistant_language import add_english_request
@@ -81,12 +86,7 @@ def form_tools_text() -> str:
 
 def form_request_tools_text(request: str) -> str:
     """The special actions that fit the request with their descriptions
-    (CrysPy form_matching_tools_text); empty when none fits or with an
-    older CrysPy (which describes all actions in the prompt)."""
-    try:
-        from cryspy.procedure_assistant.tools import form_matching_tools_text
-    except ImportError:  # older CrysPy
-        return ""
+    (CrysPy form_matching_tools_text); empty when none fits."""
     return form_matching_tools_text(request)
 
 
@@ -97,10 +97,6 @@ MAX_RECIPE_WORDS = 3
 def form_recipes_text() -> str:
     """The recipes of CrysPy (typical algorithms) for the system prompt: the
     name, the title and the first requests they are for."""
-    try:
-        from cryspy.procedure_assistant.recipes import take_recipes
-    except ImportError:  # older CrysPy
-        return recipes_as_text()
     ls_out = []
     for recipe in take_recipes():
         l_when = [when.strip() for when in str(recipe.when).split(",") if when.strip()]
@@ -125,10 +121,6 @@ def form_request_methods_text(cryspy_object, request: str) -> str:
     form_matching_methods_text, newer than 0.17); empty when none fits:
     small models answer "cannot do" without looking the methods up."""
     if cryspy_object is None or "call_method" not in D_TOOLS:
-        return ""
-    try:
-        from cryspy.procedure_assistant.methods import form_matching_methods_text
-    except ImportError:  # older CrysPy
         return ""
     try:
         return form_matching_methods_text(cryspy_object, request)
@@ -351,11 +343,10 @@ def form_approval_dialog(name: str, cryspy_object, arguments: dict,
 def suggest_requests(cryspy_object) -> list:
     """[(label, request)] proposed as buttons on an empty chat: made by
     CrysPy from the object (cryspy.suggest_assistant_requests), or the
-    same few for every object with an older CrysPy."""
-    suggest = getattr(cryspy, "suggest_assistant_requests", None)
-    if suggest is not None:
-        try:
-            return [(str(item["label"]), str(item["request"])) for item in suggest(cryspy_object)]
-        except Exception:  # a proposal must never break the chat
-            pass
+    same few for every object when they cannot be formed."""
+    try:
+        return [(str(item["label"]), str(item["request"]))
+                for item in cryspy.suggest_assistant_requests(cryspy_object)]
+    except Exception:  # a proposal must never break the chat
+        pass
     return [("Summarize the data", "@summarize_object"), ("What can you do?", "What can you do?")]

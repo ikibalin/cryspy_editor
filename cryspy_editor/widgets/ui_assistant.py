@@ -33,7 +33,6 @@ from cryspy_editor.widgets.assistant_commands import (
 from cryspy_editor.widgets.assistant_report import (
     REPORT_NAME,
     RR_LABEL,
-    is_report_supported,
     set_report_text,
     take_report_text,
     take_session_figures,
@@ -61,7 +60,6 @@ from cryspy_editor.widgets.assistant_models import (
     take_ollama_context,
 )
 from cryspy_editor.widgets.assistant_documents import (
-    FLAG_DOCUMENTS,
     KEY_FOLDER,
     close_embedding,
     init_documents,
@@ -95,8 +93,6 @@ RR_STOPPED = "Stopped by the person."
 RR_END = (f"{MODE_NAME} ended: {{reason}}\nThe report is in report_md (View tab); the History menu has the "
           "state before every request.")
 RR_NO_FILE = f"No file is opened: {MODE_NAME} analyses the opened rcif file. Open a file and start it again."
-RR_NO_REPORT_ITEM = (f"This version of CrysPy has no item _report_md (ReportMd), where {RR_LABEL} keeps its "
-                     f"report: update CrysPy to use {MODE_NAME}.")
 # (class of actions, label, tooltip) of the setting "auto_approve" (assistant_tools.ACTION_CLASSES)
 L_APPROVE_CLASSES = (
     ("read", "reading", "Actions that only show information (list, show, describe, help)"),
@@ -1079,8 +1075,6 @@ class AssistantWindow(QtWidgets.QWidget):
             text = NO_MODEL
         elif cryspy_object is None or not getattr(cryspy_object, "items", []):
             text = RR_NO_FILE
-        elif not is_report_supported():
-            text = RR_NO_REPORT_ITEM
         if text is not None:
             self.append_history("AI", text)
             self.set_mode(MODE_ACT)
@@ -1201,11 +1195,11 @@ class AssistantWindow(QtWidgets.QWidget):
         if cryspy_object is None or not text:
             return False
         self.flag_report_new_item |= cryspy_object[REPORT_NAME] is None
-        flag_written = set_report_text(cryspy_object, text)
+        set_report_text(cryspy_object, text)
         self.flag_report_pending = True
         if not self.timer_report.isActive():
             self.renew_report()
-        return flag_written
+        return True
 
     def renew_report(self):
         flag_new_item = self.flag_report_new_item
@@ -1345,7 +1339,6 @@ class AssistantController(QObject):
             "The folder of your papers, books and reports the assistant searches and cites, "
             "and the embedding model for the search by meaning.")
         documents_action.triggered.connect(self.show_documents)
-        documents_action.setEnabled(FLAG_DOCUMENTS)
         complaints_action = menu_ai.addAction("Book of complaints and suggestions...")
         complaints_action.setStatusTip(
             "What makes the work of the AI agents hard, kept with your consent on this computer: read, correct "

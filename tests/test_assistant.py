@@ -509,8 +509,6 @@ def test_methods_fitting_the_request_go_with_it():
     """A model answered "cannot convert to superspace" without looking the
     methods up: the methods of the file that fit the request are given
     with it (CrysPy form_matching_methods_text)."""
-    pytest.importorskip("cryspy.procedure_assistant.methods").__dict__.get(
-        "form_matching_methods_text") or pytest.skip("CrysPy without form_matching_methods_text")
     obj = cryspy.str_to_globaln(RCIF_CRYSTAL)
     assistant = make_assistant([reply(("call_method", {"method": "convert_to_superspace"}),
                                       answer="Converted."), "The crystal is converted."])
@@ -546,9 +544,6 @@ def test_special_actions_are_described_with_the_request():
     """The prompt describes the general actions; the special ones (e.g.
     estimate_absorption) are named, and described with a request they fit,
     so the prompt does not grow with every new tool of CrysPy."""
-    tools = pytest.importorskip("cryspy.procedure_assistant.tools")
-    if not hasattr(tools, "form_matching_tools_text"):
-        pytest.skip("CrysPy without form_matching_tools_text")
     from cryspy_editor.widgets.assistant_tools import add_request_methods, form_tools_text
     text = form_tools_text()
     assert "- refine(" in text and "special actions" in text
@@ -563,12 +558,12 @@ def test_request_goes_on_when_the_method_hints_fail(monkeypatch):
     """cryspy 0.21.0 failed to find the categories of a data block of no
     known type (AttributeError): the hints only help the model, so the
     request is asked without them."""
-    from cryspy.procedure_assistant import methods
+    from cryspy_editor.widgets import assistant_tools
 
     def fail(*args, **kwargs):
         raise AttributeError("type object 'DataN' has no attribute 'CLASSES'")
 
-    monkeypatch.setattr(methods, "form_matching_methods_text", fail)
+    monkeypatch.setattr(assistant_tools, "form_matching_methods_text", fail)
     assistant = make_assistant([reply(answer="One data block.")])
     obj = cryspy.str_to_globaln(RCIF)
     assert assistant.ask("what is loaded?", obj)["text"] == "One data block."
