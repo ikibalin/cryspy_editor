@@ -68,8 +68,7 @@ def test_form_of_parameters(qapp):
 
 
 def test_defaults_in_the_form(qapp):
-    import cryspy.procedure_mempy.mempy as mempy
-    function = mempy.mempy_cycle_with_parameters
+    function = cryspy.mempy_cycle_with_parameters
     obj = cryspy.str_to_globaln(RCIF)
     dialog = ProcedureDialog(function, take_description(function), obj)
     try:

@@ -110,9 +110,6 @@ Mn Mn 0 0 0.5
 
 def test_methods_found_by_the_english_request():
     """A request in Russian found no method: the English text finds them."""
-    methods = pytest.importorskip("cryspy.procedure_assistant.methods")
-    if not hasattr(methods, "form_matching_methods_text"):
-        pytest.skip("CrysPy without form_matching_methods_text")
     obj = cryspy.str_to_globaln(RCIF_CRYSTAL)
     question = "Преобразуй структуру в суперпространство"
     assert "convert_to_superspace" not in add_request_methods(question, obj)

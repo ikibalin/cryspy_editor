@@ -100,7 +100,7 @@ def test_stop_refinement_by_callback(qapp):
 def logging_procedure(cryspy_object: cryspy.GlobalN):
     """Reports progress with logging, like CrysPy >= 0.15."""
     import logging
-    logger = logging.getLogger("cryspy.procedure_rhochi.test")
+    logger = logging.getLogger("cryspy.test")
     logger.info("first message from logging")
     for ind in range(1000):
         logger.info(f"iteration {ind}")

@@ -411,10 +411,6 @@ def test_data_blocks_of_a_complaint_have_paths_and_classes():
     assert form_data_blocks_text(None) == ""
     text = form_data_blocks_text(cryspy.str_to_globaln(MEASURED_ALONE))
     assert text.startswith("data_pnpd (class DataN")
-    try:  # a CrysPy that says why a block is of no known type
-        from cryspy.B_parent_classes.attributes import explain_unknown_data_block  # noqa: F401
-    except ImportError:
-        return
     assert "as Pd it lacks setup" in text
 
 

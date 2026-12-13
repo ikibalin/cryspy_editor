@@ -2,14 +2,12 @@ import functools
 
 import numpy
 import cryspy
-from cryspy.A_functions_base.structure_factor import \
-    calc_index_hkl_multiplicity_in_range
-from cryspy.A_functions_base.symmetry_elements import \
-    calc_equivalent_reflections
-from cryspy.A_functions_base.function_1_agreement_factors import \
-    calc_chi_sq_by_signal
-from cryspy.A_functions_base.unit_cell import \
-    calc_sthovl_by_unit_cell_parameters
+from cryspy import (
+    calc_chi_sq_by_signal,
+    calc_equivalent_reflections,
+    calc_index_hkl_multiplicity_in_range,
+    calc_sthovl_by_unit_cell_parameters,
+)
 from cryspy_editor.widgets.colors import (
     L_COLOR_TABLE,
     L_COLOR,

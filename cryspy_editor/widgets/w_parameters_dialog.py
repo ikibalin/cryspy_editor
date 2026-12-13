@@ -3,7 +3,7 @@
 The user ticks the parameters to refine, edits their values and keeps
 favorite parameters on top, without walking through every item and loop.
 The parameters and their paths come from CrysPy
-(cryspy.procedure_assistant.parameters), so every class of CrysPy is shown.
+(cryspy.assistant.take_parameter_records), so every class of CrysPy is shown.
 
 Favorites are paths ('crystal_fe.atom_site[Fe1].occupancy') kept in the
 settings of the Editor: they come back on top in every file that has a
@@ -11,7 +11,7 @@ parameter with the same path.
 """
 from collections.abc import Callable
 
-from cryspy.procedure_assistant.parameters import take_parameter_records
+from cryspy.assistant import take_parameter_records
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 COLUMN_FAVORITE, COLUMN_REFINE, COLUMN_PATH, COLUMN_VALUE, COLUMN_SIGMA = range(5)

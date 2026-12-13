@@ -100,7 +100,7 @@ def test_cif_text_is_applied_before_run(window):
 
 def test_refresh_lists_variables_with_parameter_paths(window):
     """Refresh names the refined variables as the window Parameters does."""
-    from cryspy.procedure_assistant.parameters import take_parameter_records
+    from cryspy.assistant import take_parameter_records
     window.d_setup["data_file_name"] = os.path.join(
         DIR_EXAMPLES, "Fe3O4_5T_powder_1d", "main.rcif")
     window.take_rcif_object_from_d_setup()

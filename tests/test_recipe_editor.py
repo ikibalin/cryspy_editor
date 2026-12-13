@@ -89,7 +89,7 @@ def test_new_recipe_is_saved_in_the_settings_folder(dialog):
     assert "scale_only  [yours]" in take_names(dialog)
     assert dialog.current_file()["name"] == "scale_only"
     assert dialog.button_delete.isEnabled()
-    from cryspy.procedure_assistant.recipes import take_recipe
+    from cryspy.assistant import take_recipe
     assert take_recipe("scale_only") is not None
     dialog.delete_recipe()
     assert not os.path.isfile(path)

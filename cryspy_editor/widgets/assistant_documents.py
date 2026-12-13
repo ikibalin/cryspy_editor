@@ -1,7 +1,7 @@
 """Documents of the user for the AI assistant (retrieval-augmented
 generation), without Qt.
 
-The search is done by CrysPy (cryspy.procedure_assistant.documents: the
+The search is done by CrysPy (the documents of cryspy.assistant: the
 fragments, BM25, the cache of the index, the tools search_documents,
 list_documents and index_documents); CrysPy Editor gives it the folder
 of the user, the cache folder in the settings folder and, optionally, the
@@ -189,14 +189,14 @@ def take_document_folder() -> str | None:
     """The folder CrysPy searches in (it may be given in the chat)."""
     if not FLAG_DOCUMENTS:
         return None
-    from cryspy.procedure_assistant.documents import take_document_folder as take_folder
+    from cryspy.assistant import take_document_folder as take_folder
     return take_folder()
 
 
 def update_index(progress: Callable | None = None) -> str:
     """Read the changed documents and make the vectors: the text of the
     tool index_documents of CrysPy."""
-    from cryspy.procedure_assistant.tools_documents import tool_index_documents
+    from cryspy.assistant import tool_index_documents
     return tool_index_documents(None, progress=progress)
 
 

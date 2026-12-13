@@ -29,10 +29,10 @@ Final answer: chi_sq/n at the start and at the end.
 
 @pytest.fixture
 def recipe_folder(tmp_path):
-    from cryspy.procedure_assistant import recipes
-    recipes.set_user_recipe_folder(str(tmp_path))
+    from cryspy.assistant import set_user_recipe_folder
+    set_user_recipe_folder(str(tmp_path))
     yield tmp_path
-    recipes.set_user_recipe_folder(None)
+    set_user_recipe_folder(None)
 
 
 def test_question_of_the_model_is_asked_as_written():
@@ -128,9 +128,6 @@ def test_system_prompt_routes_writing_a_recipe():
 def test_steps_of_a_recipe_not_done_are_named():
     """An assistant ended magnetic_structure_k after add_magnetic_model and
     claimed all done: the reply names the steps whose actions never ran."""
-    from cryspy.procedure_assistant import recipes
-    if not hasattr(recipes, "find_steps_not_done"):
-        pytest.skip("CrysPy without find_steps_not_done")
     from cryspy_editor.widgets.assistant import form_steps_not_done
     l_step = [("", "get_recipe", {"name": "magnetic_structure_k"}, "Recipe magnetic_structure_k ..."),
               ("", "call_method", {"method": "add_magnetic_model", "model": 6}, "Model 6.")]
