@@ -27,8 +27,6 @@ from cryspy import (
     ItemN,
     Pd2dMeas,
     Pd2dProc,
-    ChannelAni,
-    ChannelCol,
     str_to_globaln,
 )
 from cryspy import L_DATA_CLASS, L_ITEM_CLASS, L_LOOP_CLASS
@@ -1053,7 +1051,7 @@ class CMainWindow(QMainWindow):
             return
         # RCIF tab
         if isinstance(item, (LoopN, ItemN)) and not (
-            isinstance(item, (Pd2dMeas, Pd2dProc, ChannelAni, ChannelCol))
+            isinstance(item, (Pd2dMeas, Pd2dProc))
         ):
             l_hh = []
             s_info = ""
