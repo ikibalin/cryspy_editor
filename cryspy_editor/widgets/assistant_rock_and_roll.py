@@ -155,6 +155,10 @@ RR_REPEATED = ("You sent this request before in this session and the reply is ab
                "experiment) or stop.")
 N_MAX_REPEATED = 5  # the last requests of R@R compared with a new one
 RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
+# once in a turn: an answer that is not the JSON object of the format (cut at the
+# limit of the tokens, or text) does not end the session
+RR_NO_FORMAT = ("Your answer is not one JSON object with \"request\" or \"stop\": it may have been cut. Answer "
+                "again in the format, with a short \"analysis\" and \"report_add\" (\"\" when nothing is new).")
 RR_LIMIT = f"The limit of {{n}} requests of {RR_LABEL} in one session is reached."
 
 
@@ -294,6 +298,9 @@ class RockAndRoll:
             d_turn = take_json_object(self.chat(messages)) or {}
         elif not self.flag_question and self.is_repeated(str(d_turn.get("request") or "")):  # once
             messages.append({"role": "user", "content": RR_REPEATED})
+            d_turn = take_json_object(self.chat(messages)) or {}
+        if not str(d_turn.get("request") or "").strip() and not str(d_turn.get("stop") or "").strip():  # once
+            messages.append({"role": "user", "content": RR_NO_FORMAT})
             d_turn = take_json_object(self.chat(messages)) or {}
         if reply is not None:  # about the reply to the last request
             details = form_complaint_details(self.task, self.request, self.question,
