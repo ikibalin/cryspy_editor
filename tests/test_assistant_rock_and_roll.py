@@ -20,6 +20,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_ASSISTANT,
     RR_LIMIT,
     RR_LONG_MEMORY,
+    RR_NO_FORMAT,
     RR_NO_REQUEST,
     RR_NO_STOP_AT_START,
     RR_ANSWER_ONLY,
@@ -181,8 +182,25 @@ def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
     assert d_turn["request"] == "What is the temperature?"
 
 
+def test_an_answer_out_of_the_format_is_asked_again():
+    """A reply of R@R cut at the limit of the tokens (not a JSON object) does
+    not end the session: R@R is asked once again for the format."""
+    model = make_model([turn("Hi"), '{"analysis": "The fit is bad", "report_add": "## Fit\n\nchi_sq/n is',
+                        turn("Calculate the model.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    d_turn = rock_and_roll.next_turn({"text": "Hello"})
+    assert d_turn["request"] == "Calculate the model." and d_turn["stop"] is None
+    assert model.llm.l_messages[2][-1]["content"] == RR_NO_FORMAT
+    # a stop with a reason is taken at once
+    model = make_model([turn("Hi"), turn(stop="Done.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    assert rock_and_roll.next_turn({"text": "Hello"})["stop"] == "Done." and len(model.llm.l_messages) == 2
+
+
 def test_stop_without_a_request_after_the_limit_and_a_long_memory():
-    rock_and_roll = RockAndRoll(make_model(["not json", "still not json"]))
+    rock_and_roll = RockAndRoll(make_model(["not json", "still not json", "never json"]))
     assert rock_and_roll.next_turn(None)["stop"] == RR_NO_REQUEST
     rock_and_roll = RockAndRoll(make_model([turn("a"), turn("b")]), max_requests=1)
     rock_and_roll.next_turn(None)
