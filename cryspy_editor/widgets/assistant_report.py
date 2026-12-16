@@ -11,7 +11,9 @@ it. It has three parts:
   that calculated (images inside the file, 20-60 kB each), by the program;
 - "## Log of R@R": one line per request of R@R with the actions the
   assistant really did, by the program, so that the report never claims
-  an action that was not done;
+  an action that was not done, and below it why R@R asked, the actions
+  with their arguments and results, and the question or the answer of the
+  assistant, so that a person can follow the session;
 - "## Book of complaints and suggestions": the complaints of R@R about the
   replies of the assistant and of the assistant about CrysPy, by the
   program from their replies (assistant_complaints), for the developers.
@@ -20,6 +22,7 @@ The View tab of CrysPy Editor shows the report as html.
 """
 import base64
 import io
+import json
 import re
 import time
 
@@ -41,6 +44,8 @@ RE_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 RE_SESSION = re.compile(r"(?:^##\s+R@R\s+(\d+)\b|\bR@R (\d+)\.\d+:)", re.MULTILINE)
 N_MAX_SAMPLE = 1500  # characters of the report read to find its language
 N_MAX_LOG_REQUEST = 200  # characters of a request in the log
+N_MAX_LOG_DETAIL = 400  # characters of a detail of the log (a result, a question, why)
+N_MAX_LOG_ARGUMENTS = 200  # characters of the arguments of an action in the log
 
 FIGURE_DPI = 72  # small images: they are kept inside the rcif file (20-60 kB each in base64)
 N_MAX_FIGURES = 4
@@ -122,18 +127,41 @@ def take_report_language(text: str) -> str:
     return "English" if sample == "" or is_english(sample) else "the language of the report"
 
 
-def form_log_line(session: int, n_request: int, request: str, l_action: list, flag_question: bool) -> str:
-    """One line of the log: the request of R@R and the actions the
+def shorten_text(text, n_max: int) -> str:
+    """The text in one line, cut at n_max characters."""
+    s_text = " ".join(str(text).split())
+    return s_text if len(s_text) <= n_max else s_text[:n_max - 3] + "..."
+
+
+def form_log_line(session: int, n_request: int, request: str, l_action: list, flag_question: bool,
+                  reason: str = "", reply_text: str = "") -> str:
+    """The entry of the log for one request: its line with the actions the
     assistant did for it (✓ done, ✗ error), from the reply of the
-    assistant, not from the words of a model."""
-    s_request = " ".join(str(request).split())
-    if len(s_request) > N_MAX_LOG_REQUEST:
-        s_request = s_request[:N_MAX_LOG_REQUEST - 3] + "..."
+    assistant, not from the words of a model, and below it the details a
+    person needs to follow the session: why R@R asked (its analysis), every
+    action with its arguments and the start of its result, the question of
+    the assistant, or its answer when it did nothing."""
+    s_request = shorten_text(request, N_MAX_LOG_REQUEST)
     ls_action = [f"`{name}` {'✗' if str(result).startswith('Error') else '✓'}" for name, _, result in l_action]
     if flag_question:
         ls_action.append("asks a question")
     s_action = ", ".join(ls_action) if ls_action else "no action"
-    return f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {session}.{n_request}: {s_request} → {s_action}"
+    ls_out = [f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {session}.{n_request}: {s_request} → {s_action}"]
+    if reason.strip():
+        ls_out.append(f"  - why: {shorten_text(reason, N_MAX_LOG_DETAIL)}")
+    for name, arguments, result in l_action:
+        s_arguments = shorten_text(json.dumps(arguments, ensure_ascii=False, default=str), N_MAX_LOG_ARGUMENTS) \
+            if arguments else ""
+        ls_out.append(f"  - `{name}` {s_arguments}".rstrip() + f": {shorten_text(result, N_MAX_LOG_DETAIL)}")
+    if reply_text.strip() and (flag_question or not l_action):
+        word = "question" if flag_question else "answer"
+        ls_out.append(f"  - {word}: {shorten_text(reply_text, N_MAX_LOG_DETAIL)}")
+    return "\n".join(ls_out)
+
+
+def take_log_requests(log: str) -> list:
+    """The lines of the requests of the log, without their details."""
+    return [line for line in log.split("\n") if line.startswith("- ")]
 
 
 def is_calculated(l_action: list) -> bool:

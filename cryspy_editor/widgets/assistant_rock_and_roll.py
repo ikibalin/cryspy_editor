@@ -33,6 +33,7 @@ from cryspy_editor.widgets.assistant_report import (
     form_report,
     is_calculated,
     split_report,
+    take_log_requests,
     take_next_session,
     take_report_complaints,
     take_report_language,
@@ -215,6 +216,7 @@ class RockAndRoll:
         self.l_task = []  # the requests of this session (not the answers), the last ones compared with a new one
         self.flag_question = False
         self.question = ""  # the question of the assistant that self.request answers ("" for a new task)
+        self.reason = ""  # the analysis of R@R that led to self.request (in the log)
         self.flag_calculated = False
 
     def report_text(self) -> str:
@@ -247,7 +249,7 @@ class RockAndRoll:
             ls_out.append(RR_LONG_MEMORY.format(n=N_MAX_MEMORY))
             memory = "..." + memory[len(memory) - N_MAX_MEMORY:]
         ls_out.append(f"Your report:\n{memory or '(empty: this is the first analysis of this file)'}")
-        l_log = self.log.split("\n")[-N_MAX_LOG_LINES:] if self.log else []
+        l_log = take_log_requests(self.log)[-N_MAX_LOG_LINES:]  # without the details
         ls_out.append("The log of your requests:\n" + ("\n".join(l_log) if l_log else "(empty)"))
         if self.remark:
             ls_out.append(f"Goal of the person for this session: {self.remark}")
@@ -322,6 +324,7 @@ class RockAndRoll:
                     "analysis": analysis}
         self.n_request += 1
         self.request = request
+        self.reason = analysis
         self.question = str(reply.get("text") or "") if self.flag_question else ""
         if not self.flag_question:
             self.task = request
@@ -340,7 +343,8 @@ class RockAndRoll:
         self.flag_calculated = self.flag_calculated or is_calculated(l_action)
         self.add_complaint(SOURCE_ASSISTANT, take_complaint(reply))
         self.add_log_line(form_log_line(self.session, self.n_request, self.request, l_action,
-                                        bool(reply.get("question"))))
+                                        bool(reply.get("question")), reason=self.reason,
+                                        reply_text=str(reply.get("text") or "")))
 
     def set_figures(self, figures: str):
         """The figures of the end of this session replace those of an
