@@ -202,32 +202,32 @@ the assistant works:
   go on to the next step by itself.
 - **Plan**: you give a task, the assistant writes the plan (a recipe) and
   changes nothing; you run it (**Run the plan**), change it in words or save it.
-- **Rock and Roll** (R@R in the chat): a second agent, R@R, takes your place
+- **Rock and Roll** (R&R in the chat): a second agent, R&R, takes your place
   in the chat. Choosing the mode starts it at once; words typed in the input
-  line before are the goal of R@R for the session ("find the magnetic
+  line before are the goal of R&R for the session ("find the magnetic
   structure from the data", "write a report of the current analysis"): it
   plans its requests and its report for the goal, stops when it is reached,
-  and the goal is kept in the log of the report. R@R knows the assistant as you do
+  and the goal is kept in the log of the report. R&R knows the assistant as you do
   (what it does, the requests proposed for the file, the recipes of the
-  CookBook) and learns everything about the file from it. R@R sends requests
-  to the ordinary assistant as you would, under "R@R:", answers its questions and its
+  CookBook) and learns everything about the file from it. R&R sends requests
+  to the ordinary assistant as you would, under "R&R:", answers its questions and its
   requests to approve an action, reads every reply, analyses it and decides
   the next request. The assistant works on the model of the file, as for you:
   the History menu keeps the state before every request, and Undo works as
   usual. The actions that write files, use the internet or the CookBook are
-  not used. R@R stops when the analysis is done, when data or actions are
+  not used. R&R stops when the analysis is done, when data or actions are
   missing, when no further step is justified, after 30 requests, or when you
   press **Stop** (the running step ends first), and says why. Then the mode is
   **Act** again.
 
 The report of Rock and Roll is the item `_report_md` of the rcif file
 (Markdown; select `report_md` in the tree and open its **View** tab). It is the
-memory of R@R between its requests and sessions; the assistant never reads it.
-R@R writes and rewrites its analysis there (results with their numbers,
+memory of R&R between its requests and sessions; the assistant never reads it.
+R&R writes and rewrites its analysis there (results with their numbers,
 interpretation, uncertainties, next steps). The program adds three parts:
-"Book of complaints and suggestions" (see below), "Figures of R@R", the
+"Book of complaints and suggestions" (see below), "Figures of R&R", the
 figures of CrysPy at the end of the last session that calculated (images
-inside the file), and "Log of R@R", one line per request with the actions the
+inside the file), and "Log of R&R", one line per request with the actions the
 assistant really did. A report found in the file is read
 first and continued in its language. The report is saved with the file when
 you save it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
@@ -236,7 +236,7 @@ you save it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
 complaints and suggestions...**). When CrysPy makes a request hard for the
 assistant (an action or a method it cannot find or has to try several times,
 arguments it does not understand), it says so after its answer ("Complaint to
-the developers of CrysPy"). R@R complains in the same way about the replies of
+the developers of CrysPy"). R&R complains in the same way about the replies of
 the assistant that did not serve its request, and its report keeps both in its
 part "Book of complaints and suggestions". The program also writes every action
 of the assistant that ended with an error.

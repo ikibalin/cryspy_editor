@@ -12,7 +12,7 @@ the person can send it to the developers of CrysPy and CrysPy Editor:
   model says about them, with the action that worked after them ("tried
   `a`, `b`; worked: `c`": the name or the description a model did not
   find at once);
-- R@R complains (key "complaint" of its turn) about the replies of the AI
+- R&R complains (key "complaint" of its turn) about the replies of the AI
   Assistant that did not answer its request.
 
 The book is a collection of information about the work of the person:
@@ -38,8 +38,8 @@ personal information.
 
 The book grows over the chats and the sessions of the program. The
 complaint of the assistant is shown with its reply (to the person, or to
-R@R in Rock and Roll); the command @complaints shows the book and where
-its file is, "@complaints clear" empties it; the report of R@R keeps the
+R&R in Rock and Roll); the command @complaints shows the book and where
+its file is, "@complaints clear" empties it; the report of R&R keeps the
 complaints of its session in its part "Complaints and suggestions".
 """
 import json
@@ -73,7 +73,7 @@ N_MAX_COMPLAINT = 500  # characters of one complaint
 N_MAX_ARGUMENTS = 150  # characters of the arguments of a failed action
 N_MAX_ERROR = 300  # characters of the error of a failed action
 N_MAX_SHOWN = 60  # the last entries of the book shown by @complaints
-N_MAX_QUESTION = 300  # characters of the question of the assistant that R@R answered, in a complaint
+N_MAX_QUESTION = 300  # characters of the question of the assistant that R&R answered, in a complaint
 N_MAX_BLOCKS = 10  # data blocks named in a complaint
 N_MAX_COMPLAINTS = 300  # a full book: the collection stops until it is sent and cleared or deleted
 
@@ -293,7 +293,7 @@ def form_data_blocks_text(cryspy_object) -> str:
 
 
 def form_complaint_details(task: str, request: str, question: str, l_action: list, data_blocks: str) -> str:
-    """What a complaint of R@R is about, for the developers: the request
+    """What a complaint of R&R is about, for the developers: the request
     being worked on, the question of the assistant that the last request
     answered ("yes" says nothing alone), the failed actions of the reply
     (form_attempts) and the data blocks with their classes."""
@@ -338,7 +338,7 @@ def form_complaint_note(complaint: str) -> str:
 class ComplaintsBook:
     """The book in the file path (take_book_path by default): one line per
     complaint. l_entry: the lines written by this object (its chat or its
-    session of R@R)."""
+    session of R&R)."""
 
     def __init__(self, path: Optional[str] = None):
         self.path = take_book_path() if path is None else path

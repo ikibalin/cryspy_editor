@@ -355,7 +355,7 @@ def test_value_answered_before_in_the_chat_is_not_asked_again(monkeypatch):
 
 
 def test_no_with_the_value_gives_the_value():
-    """R@R answered 'no 0.5 0.5 0' to a proposed k and was asked the value
+    """R&R answered 'no 0.5 0.5 0' to a proposed k and was asked the value
     again: the words after 'no' are the value; a bare 'no' asks for it."""
     question = Question("k", "the propagation vector k", lambda text: [float(word) for word in text.split()],
                         proposal=[0., 0., 0.5])

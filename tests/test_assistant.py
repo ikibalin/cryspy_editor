@@ -570,7 +570,7 @@ def test_request_goes_on_when_the_method_hints_fail(monkeypatch):
 
 
 def test_unknown_command_is_asked_as_words():
-    """R@R typed '@find_propagation_vectors' (a procedure, not an action) and
+    """R&R typed '@find_propagation_vectors' (a procedure, not an action) and
     other names; they gave no action. With a model the name is asked as a
     request in words, so the model finds the procedure or the method."""
     obj = cryspy.str_to_globaln(RCIF)

@@ -1,18 +1,26 @@
-"""Report of the mode Rock and Roll (R@R in the chat), without Qt.
+"""Report of the mode Rock and Roll (R&R in the chat), without Qt.
 
 The report is the Markdown item _report_md of the rcif file (class
 ReportMd of CrysPy): one growing report per file, kept in the object in
-memory and saved with the file by the user. It is the memory of R@R, the
+memory and saved with the file by the user. It is the memory of R&R, the
 agent that plays the person in Rock and Roll; the AI Assistant never reads
-it. It has three parts:
+it. It has these parts:
 
-- the analysis, written and rewritten by R@R as it wants;
-- "## Figures of R@R": the figures of CrysPy at the end of the last session
+- the analysis, written and rewritten by R&R as it wants: the reasoning
+  and the conclusions;
+- "## State of the model": the experiments with chi_sq/n, the crystals,
+  the profile and the parameters marked for refinement at the end of the
+  last session, by the program from the object
+  (cryspy.assistant.form_model_state), so that the numbers of the report
+  are never those a model invented;
+- "## Figures of R&R": the figures of CrysPy at the end of the last session
   that calculated (images inside the file, 20-60 kB each), by the program;
-- "## Log of R@R": one line per request of R@R with the actions the
+- "## Log of R&R": one line per request of R&R with the actions the
   assistant really did, by the program, so that the report never claims
-  an action that was not done;
-- "## Book of complaints and suggestions": the complaints of R@R about the
+  an action that was not done, and below it why R&R asked, the actions
+  with their arguments and results, and the question or the answer of the
+  assistant, so that a person can follow the session;
+- "## Book of complaints and suggestions": the complaints of R&R about the
   replies of the assistant and of the assistant about CrysPy, by the
   program from their replies (assistant_complaints), for the developers.
 
@@ -20,6 +28,7 @@ The View tab of CrysPy Editor shows the report as html.
 """
 import base64
 import io
+import json
 import re
 import time
 
@@ -28,19 +37,22 @@ import cryspy
 from cryspy_editor.widgets.assistant_language import is_english
 
 REPORT_NAME = "report_md"  # get_name() of the item _report_md in the object
-RR_LABEL = "R@R"  # Rock and Roll in the chat and in the report
+RR_LABEL = "R&R"  # Rock and Roll in the chat and in the report
 FIGURES_HEADING = f"## Figures of {RR_LABEL}"
 LOG_HEADING = f"## Log of {RR_LABEL}"
 COMPLAINTS_HEADING = "## Book of complaints and suggestions"
-L_PART_HEADING = (COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)  # the parts of the program, in this order
+STATE_HEADING = "## State of the model"
+# the parts of the program, in this order
+L_PART_HEADING = (STATE_HEADING, COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)
 RE_PART_HEADING = re.compile(rf"^(?:{'|'.join(re.escape(heading) for heading in L_PART_HEADING)})[ \t]*$",
                              re.MULTILINE)
 RE_DATA_IMAGE = re.compile(r"!\[([^\]]*)\]\(data:[^)]*\)")
 RE_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
-# "R@R 3.2:" in the log (session 3, request 2) and "## R@R 3" of older reports
-RE_SESSION = re.compile(r"(?:^##\s+R@R\s+(\d+)\b|\bR@R (\d+)\.\d+:)", re.MULTILINE)
+RE_SESSION = re.compile(r"\bR&R (\d+)\.\d+:")  # "R&R 3.2:" in the log: session 3, request 2
 N_MAX_SAMPLE = 1500  # characters of the report read to find its language
 N_MAX_LOG_REQUEST = 200  # characters of a request in the log
+N_MAX_LOG_DETAIL = 400  # characters of a detail of the log (a result, a question, why)
+N_MAX_LOG_ARGUMENTS = 200  # characters of the arguments of an action in the log
 
 FIGURE_DPI = 72  # small images: they are kept inside the rcif file (20-60 kB each in base64)
 N_MAX_FIGURES = 4
@@ -68,12 +80,30 @@ def set_report_text(cryspy_object, text: str) -> None:
 
 
 def split_report(text: str) -> tuple:
-    """(analysis, figures, log) of the report: the text of R@R and the
-    bodies of the parts "## Figures of R@R" and "## Log of R@R" written by
+    """(analysis, figures, log) of the report: the text of R&R and the
+    bodies of the parts "## Figures of R&R" and "## Log of R&R" written by
     the program (without their headings); take_report_complaints gives the
     part of the complaints."""
     d_part = split_report_parts(text)
     return tuple(d_part.get(key, "") for key in ("", FIGURES_HEADING, LOG_HEADING))
+
+
+def take_report_state(text: str) -> str:
+    """The body of the part "## State of the model"."""
+    return split_report_parts(text).get(STATE_HEADING, "")
+
+
+def form_state_markdown(cryspy_object, session: int) -> str:
+    """The state of the model at the end of a session of R&R, written by
+    the program from the object (cryspy.assistant.form_model_state: one
+    calculation at the present parameters), not by R&R."""
+    from cryspy.assistant import form_model_state
+    state = form_model_state(cryspy_object)
+    if not state:
+        return ""
+    return (f"*Written by the program at the end of the session {RR_LABEL} {session} "
+            f"({time.strftime('%Y-%m-%d %H:%M')}) from the model of the file, calculated once at its "
+            f"present parameters.*\n\n{state}")
 
 
 def take_report_complaints(text: str) -> str:
@@ -83,7 +113,7 @@ def take_report_complaints(text: str) -> str:
 
 def split_report_parts(text: str) -> dict:
     """{heading of a part of the program (L_PART_HEADING) or "" for the text
-    of R@R: its body}."""
+    of R&R: its body}."""
     d_part = {"": []}
     key = ""
     position = 0
@@ -96,9 +126,12 @@ def split_report_parts(text: str) -> dict:
     return {key: "".join(l_text).strip() for key, l_text in d_part.items()}
 
 
-def form_report(analysis: str, figures: str, log: str, complaints: str = "") -> str:
-    """The report from its parts (split_report, take_report_complaints)."""
+def form_report(analysis: str, figures: str, log: str, complaints: str = "", state: str = "") -> str:
+    """The report from its parts (split_report, take_report_complaints,
+    take_report_state)."""
     ls_out = [analysis.strip()] if analysis.strip() else []
+    if state.strip():
+        ls_out.append(f"{STATE_HEADING}\n\n{state.strip()}")
     if complaints.strip():
         ls_out.append(f"{COMPLAINTS_HEADING}\n\n{complaints.strip()}")
     if figures.strip():
@@ -109,31 +142,54 @@ def form_report(analysis: str, figures: str, log: str, complaints: str = "") -> 
 
 
 def take_next_session(text: str) -> int:
-    """Number of the next session of R@R: one more than the last one in
-    the log ("R@R 3.2:") or in an older report ("## R@R 3")."""
-    l_number = [int(first or second) for first, second in RE_SESSION.findall(text)]
+    """Number of the next session of R&R: one more than the last one in
+    the log ("R&R 3.2:")."""
+    l_number = [int(number) for number in RE_SESSION.findall(text)]
     return max(l_number + [0]) + 1
 
 
 def take_report_language(text: str) -> str:
-    """English for a new or an English report; otherwise R@R is asked to
+    """English for a new or an English report; otherwise R&R is asked to
     keep the language of the report."""
     sample = RE_DATA_IMAGE.sub(r"\1", RE_CODE_BLOCK.sub("", text)).strip()[:N_MAX_SAMPLE]
     return "English" if sample == "" or is_english(sample) else "the language of the report"
 
 
-def form_log_line(session: int, n_request: int, request: str, l_action: list, flag_question: bool) -> str:
-    """One line of the log: the request of R@R and the actions the
+def shorten_text(text, n_max: int) -> str:
+    """The text in one line, cut at n_max characters."""
+    s_text = " ".join(str(text).split())
+    return s_text if len(s_text) <= n_max else s_text[:n_max - 3] + "..."
+
+
+def form_log_line(session: int, n_request: int, request: str, l_action: list, flag_question: bool,
+                  reason: str = "", reply_text: str = "") -> str:
+    """The entry of the log for one request: its line with the actions the
     assistant did for it (✓ done, ✗ error), from the reply of the
-    assistant, not from the words of a model."""
-    s_request = " ".join(str(request).split())
-    if len(s_request) > N_MAX_LOG_REQUEST:
-        s_request = s_request[:N_MAX_LOG_REQUEST - 3] + "..."
+    assistant, not from the words of a model, and below it the details a
+    person needs to follow the session: why R&R asked (its analysis), every
+    action with its arguments and the start of its result, the question of
+    the assistant, or its answer when it did nothing."""
+    s_request = shorten_text(request, N_MAX_LOG_REQUEST)
     ls_action = [f"`{name}` {'✗' if str(result).startswith('Error') else '✓'}" for name, _, result in l_action]
     if flag_question:
         ls_action.append("asks a question")
     s_action = ", ".join(ls_action) if ls_action else "no action"
-    return f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {session}.{n_request}: {s_request} → {s_action}"
+    ls_out = [f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {session}.{n_request}: {s_request} → {s_action}"]
+    if reason.strip():
+        ls_out.append(f"  - why: {shorten_text(reason, N_MAX_LOG_DETAIL)}")
+    for name, arguments, result in l_action:
+        s_arguments = shorten_text(json.dumps(arguments, ensure_ascii=False, default=str), N_MAX_LOG_ARGUMENTS) \
+            if arguments else ""
+        ls_out.append(f"  - `{name}` {s_arguments}".rstrip() + f": {shorten_text(result, N_MAX_LOG_DETAIL)}")
+    if reply_text.strip() and not l_action:  # a question of an action is its result above
+        word = "question" if flag_question else "answer"
+        ls_out.append(f"  - {word}: {shorten_text(reply_text, N_MAX_LOG_DETAIL)}")
+    return "\n".join(ls_out)
+
+
+def take_log_requests(log: str) -> list:
+    """The lines of the requests of the log, without their details."""
+    return [line for line in log.split("\n") if line.startswith("- ")]
 
 
 def is_calculated(l_action: list) -> bool:
@@ -181,7 +237,7 @@ def form_figures_markdown(cryspy_object, n_max: int = N_MAX_FIGURES) -> str:
 
 
 def take_session_figures(cryspy_object, session: int) -> str:
-    """The figures of the object at the end of a session of R@R with the
+    """The figures of the object at the end of a session of R&R with the
     line that says so; "" when there is none or matplotlib fails."""
     try:
         s_image = form_figures_markdown(cryspy_object)
