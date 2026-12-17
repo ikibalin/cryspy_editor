@@ -4,9 +4,15 @@ The report is the Markdown item _report_md of the rcif file (class
 ReportMd of CrysPy): one growing report per file, kept in the object in
 memory and saved with the file by the user. It is the memory of R&R, the
 agent that plays the person in Rock and Roll; the AI Assistant never reads
-it. It has three parts:
+it. It has these parts:
 
-- the analysis, written and rewritten by R&R as it wants;
+- the analysis, written and rewritten by R&R as it wants: the reasoning
+  and the conclusions;
+- "## State of the model": the experiments with chi_sq/n, the crystals,
+  the profile and the parameters marked for refinement at the end of the
+  last session, by the program from the object
+  (cryspy.assistant.form_model_state), so that the numbers of the report
+  are never those a model invented;
 - "## Figures of R&R": the figures of CrysPy at the end of the last session
   that calculated (images inside the file, 20-60 kB each), by the program;
 - "## Log of R&R": one line per request of R&R with the actions the
@@ -35,16 +41,14 @@ RR_LABEL = "R&R"  # Rock and Roll in the chat and in the report
 FIGURES_HEADING = f"## Figures of {RR_LABEL}"
 LOG_HEADING = f"## Log of {RR_LABEL}"
 COMPLAINTS_HEADING = "## Book of complaints and suggestions"
-L_PART_HEADING = (COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)  # the parts of the program, in this order
-OLD_RR_LABEL = "R@R"  # the label of the reports of CrysPy Editor 1.18, read and renamed
-# the headings of the parts, also with the old label (the part is the same)
-L_HEADING = L_PART_HEADING + tuple(heading.replace(RR_LABEL, OLD_RR_LABEL) for heading in L_PART_HEADING
-                                   if RR_LABEL in heading)
-RE_PART_HEADING = re.compile(rf"^(?:{'|'.join(re.escape(heading) for heading in L_HEADING)})[ \t]*$", re.MULTILINE)
+STATE_HEADING = "## State of the model"
+# the parts of the program, in this order
+L_PART_HEADING = (STATE_HEADING, COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)
+RE_PART_HEADING = re.compile(rf"^(?:{'|'.join(re.escape(heading) for heading in L_PART_HEADING)})[ \t]*$",
+                             re.MULTILINE)
 RE_DATA_IMAGE = re.compile(r"!\[([^\]]*)\]\(data:[^)]*\)")
 RE_CODE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
-# "R&R 3.2:" in the log (session 3, request 2) and "## R&R 3" of older reports, also with the old label
-RE_SESSION = re.compile(r"(?:^##\s+R[&@]R\s+(\d+)\b|\bR[&@]R (\d+)\.\d+:)", re.MULTILINE)
+RE_SESSION = re.compile(r"\bR&R (\d+)\.\d+:")  # "R&R 3.2:" in the log: session 3, request 2
 N_MAX_SAMPLE = 1500  # characters of the report read to find its language
 N_MAX_LOG_REQUEST = 200  # characters of a request in the log
 N_MAX_LOG_DETAIL = 400  # characters of a detail of the log (a result, a question, why)
@@ -84,6 +88,24 @@ def split_report(text: str) -> tuple:
     return tuple(d_part.get(key, "") for key in ("", FIGURES_HEADING, LOG_HEADING))
 
 
+def take_report_state(text: str) -> str:
+    """The body of the part "## State of the model"."""
+    return split_report_parts(text).get(STATE_HEADING, "")
+
+
+def form_state_markdown(cryspy_object, session: int) -> str:
+    """The state of the model at the end of a session of R&R, written by
+    the program from the object (cryspy.assistant.form_model_state: one
+    calculation at the present parameters), not by R&R."""
+    from cryspy.assistant import form_model_state
+    state = form_model_state(cryspy_object)
+    if not state:
+        return ""
+    return (f"*Written by the program at the end of the session {RR_LABEL} {session} "
+            f"({time.strftime('%Y-%m-%d %H:%M')}) from the model of the file, calculated once at its "
+            f"present parameters.*\n\n{state}")
+
+
 def take_report_complaints(text: str) -> str:
     """The body of the part "## Book of complaints and suggestions"."""
     return split_report_parts(text).get(COMPLAINTS_HEADING, "")
@@ -97,16 +119,19 @@ def split_report_parts(text: str) -> dict:
     position = 0
     for match in RE_PART_HEADING.finditer(text):
         d_part[key].append(text[position:match.start()])
-        key = match.group(0).strip().replace(OLD_RR_LABEL, RR_LABEL)
+        key = match.group(0).strip()
         d_part.setdefault(key, [])
         position = match.end()
     d_part[key].append(text[position:])
     return {key: "".join(l_text).strip() for key, l_text in d_part.items()}
 
 
-def form_report(analysis: str, figures: str, log: str, complaints: str = "") -> str:
-    """The report from its parts (split_report, take_report_complaints)."""
+def form_report(analysis: str, figures: str, log: str, complaints: str = "", state: str = "") -> str:
+    """The report from its parts (split_report, take_report_complaints,
+    take_report_state)."""
     ls_out = [analysis.strip()] if analysis.strip() else []
+    if state.strip():
+        ls_out.append(f"{STATE_HEADING}\n\n{state.strip()}")
     if complaints.strip():
         ls_out.append(f"{COMPLAINTS_HEADING}\n\n{complaints.strip()}")
     if figures.strip():
@@ -118,8 +143,8 @@ def form_report(analysis: str, figures: str, log: str, complaints: str = "") -> 
 
 def take_next_session(text: str) -> int:
     """Number of the next session of R&R: one more than the last one in
-    the log ("R&R 3.2:") or in an older report ("## R&R 3")."""
-    l_number = [int(first or second) for first, second in RE_SESSION.findall(text)]
+    the log ("R&R 3.2:")."""
+    l_number = [int(number) for number in RE_SESSION.findall(text)]
     return max(l_number + [0]) + 1
 
 

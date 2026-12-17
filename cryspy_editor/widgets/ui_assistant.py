@@ -33,6 +33,7 @@ from cryspy_editor.widgets.assistant_commands import (
 from cryspy_editor.widgets.assistant_report import (
     REPORT_NAME,
     RR_LABEL,
+    form_state_markdown,
     set_report_text,
     take_report_text,
     take_session_figures,
@@ -1110,13 +1111,15 @@ class AssistantWindow(QtWidgets.QWidget):
         self.finish_rock_and_roll(f"error of {RR_LABEL}: {msg}")
 
     def finish_rock_and_roll(self, reason: str):
-        """The end of a session: the figures of the object when it was
-        calculated, the last line of the log; the mode is Act again, so that
+        """The end of a session: the state of the model, the figures of the
+        object when it was calculated, the last line of the log; the mode is Act again, so that
         the next request is an ordinary one."""
         rock_and_roll, self.rock_and_roll = self.rock_and_roll, None
         assistant = self.take_assistant()
         assistant.flag_rock_and_roll = False
         cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+        if cryspy_object is not None:  # calculates the object: before its figures
+            rock_and_roll.set_state(form_state_markdown(cryspy_object, rock_and_roll.session))
         if rock_and_roll.flag_calculated and cryspy_object is not None:  # matplotlib: in this thread
             rock_and_roll.set_figures(take_session_figures(cryspy_object, rock_and_roll.session))
         rock_and_roll.finish(reason)

@@ -37,6 +37,7 @@ from cryspy_editor.widgets.assistant_report import (
     take_next_session,
     take_report_complaints,
     take_report_language,
+    take_report_state,
 )
 
 MODE_NAME = "Rock and Roll"
@@ -107,7 +108,10 @@ When a reply does not answer your request, do not repeat it: name the action ("C
 "Diagnose the fit.") or ask in other words. When the assistant asks a question or asks to approve
 an action, answer it. Never invent numbers and never claim what the replies do not show: a parameter
 is refined only when a reply lists it under "Refined parameters" (the others kept their values), and
-chi_sq/n belongs to the calculation that gave it (a profile matching or a Rietveld model). Stop when
+chi_sq/n belongs to the calculation that gave it (a profile matching or a Rietveld model). At the end of
+the session the program writes the state of the model into the report (the experiments with chi_sq/n,
+the crystals, the profile, the parameters marked for refinement): write the reasoning and the
+conclusions, not tables of these numbers. Stop when
 the analysis is done, when data or actions are missing for the next step, or when no further step
 is justified.
 
@@ -204,6 +208,7 @@ class RockAndRoll:
         self.assistant = assistant  # what R&R knows of the assistant (form_assistant_guide)
         self.analysis, self.figures, self.log = split_report(report_text)
         self.complaints = take_report_complaints(report_text)  # of the sessions before, kept
+        self.state = take_report_state(report_text)  # the state of the model of the last session
         self.book = ComplaintsBook()  # the file of the complaints for the developers
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
@@ -222,7 +227,7 @@ class RockAndRoll:
         self.flag_calculated = False
 
     def report_text(self) -> str:
-        return form_report(self.analysis, self.figures, self.log, self.complaints)
+        return form_report(self.analysis, self.figures, self.log, self.complaints, self.state)
 
     def add_log_line(self, line: str):
         self.log = f"{self.log}\n{line}".strip()
@@ -251,6 +256,8 @@ class RockAndRoll:
             ls_out.append(RR_LONG_MEMORY.format(n=N_MAX_MEMORY))
             memory = "..." + memory[len(memory) - N_MAX_MEMORY:]
         ls_out.append(f"Your report:\n{memory or '(empty: this is the first analysis of this file)'}")
+        if self.state:
+            ls_out.append(f"The state of the model at the end of the last session (by the program):\n{self.state}")
         l_log = take_log_requests(self.log)[-N_MAX_LOG_LINES:]  # without the details
         ls_out.append("The log of your requests:\n" + ("\n".join(l_log) if l_log else "(empty)"))
         if self.remark:
@@ -347,6 +354,12 @@ class RockAndRoll:
         self.add_log_line(form_log_line(self.session, self.n_request, self.request, l_action,
                                         bool(reply.get("question")), reason=self.reason,
                                         reply_text=str(reply.get("text") or "")))
+
+    def set_state(self, state: str):
+        """The state of the model of the end of this session replaces that
+        of an earlier one."""
+        if state:
+            self.state = state
 
     def set_figures(self, figures: str):
         """The figures of the end of this session replace those of an

@@ -8,6 +8,7 @@ import cryspy
 from cryspy_editor.widgets.assistant_report import (
     FIGURES_HEADING,
     LOG_HEADING,
+    STATE_HEADING,
     form_log_line,
     form_report,
     is_calculated,
@@ -15,6 +16,7 @@ from cryspy_editor.widgets.assistant_report import (
     take_log_requests,
     take_next_session,
     take_report_language,
+    take_report_state,
 )
 
 ANALYSIS = "# Analysis of Fe3O4\n\nThe scale is refined: chi_sq/n 20.1 -> 13.7.\n\n## Next steps\n\nCheck the zero shift."
@@ -40,7 +42,6 @@ def test_parts_of_the_report():
 def test_sessions_are_counted_in_the_log_and_in_older_reports():
     assert take_next_session("") == 1
     assert take_next_session(form_report(ANALYSIS, "", LOG)) == 2
-    assert take_next_session("# Report\n\n## R&R 3 · 2026-11-30 10:00\n\nText.") == 4  # the report of 0.21.x
 
 
 def test_log_line_has_the_actions_really_done():
@@ -98,11 +99,12 @@ def test_view_shows_images_of_the_report(qapp):
     assert label.sizeHint().width() < 40
 
 
-def test_report_of_the_old_label_is_read():
-    """Reports of CrysPy Editor 1.18 name the agent R@R: their parts and
-    sessions are read, and the report is written again with R&R."""
-    old = "# Analysis\n\nText.\n\n## Log of R@R\n\n- 2026-12-16 20:31 · R@R 2.1: Hi → no action\n"
-    analysis, figures, log = split_report(old)
-    assert analysis == "# Analysis\n\nText." and log.startswith("- 2026-12-16 20:31 · R@R 2.1: Hi")
-    assert take_next_session(old) == 3
-    assert "## Log of R&R" in form_report(analysis, figures, log)
+def test_state_of_the_model_is_a_part_of_the_program():
+    """The state written by the program follows the analysis of R&R and is
+    read apart from it."""
+    state = "| Experiment | Calculation | chi_sq/n | Points |\n|---|---|---|---|\n| pnd | model | 13.7 | 120 |"
+    report = form_report(ANALYSIS, FIGURES, LOG, state=state)
+    assert report.index(ANALYSIS) < report.index(STATE_HEADING) < report.index(FIGURES_HEADING)
+    assert split_report(report) == (ANALYSIS, FIGURES, LOG)
+    assert take_report_state(report) == state
+    assert take_report_state(form_report(ANALYSIS, FIGURES, LOG)) == ""

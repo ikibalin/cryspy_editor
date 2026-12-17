@@ -11,9 +11,11 @@ import pytest
 from cryspy_editor.widgets.assistant_report import (
     FIGURES_HEADING,
     LOG_HEADING,
+    STATE_HEADING,
     form_report,
     set_report_text,
     split_report,
+    take_report_state,
     take_report_text,
 )
 from cryspy_editor.widgets.assistant_rock_and_roll import (
@@ -132,11 +134,15 @@ def test_reply_of_the_assistant_is_analysed_and_logged():
 
 
 def test_the_parts_of_the_program_stay_its_own():
-    """R&R rewrites its analysis; the log and the figures it writes are not taken."""
-    model = make_model([turn("Next.", report=f"# New\n\n{LOG_HEADING}\n\n- invented line")])
-    rock_and_roll = RockAndRoll(model, form_report("# Old", "", "- real line"))
+    """R&R rewrites its analysis; the log, the figures and the state of the
+    model it writes are not taken; it reads the state of the program."""
+    model = make_model([turn("Next.", report=f"# New\n\n{LOG_HEADING}\n\n- invented line\n\n"
+                                              f"{STATE_HEADING}\n\n| invented |")])
+    rock_and_roll = RockAndRoll(model, form_report("# Old", "", "- real line", state="| real state |"))
     rock_and_roll.next_turn(None)
     assert split_report(rock_and_roll.report_text()) == ("# New", "", "- real line")
+    assert take_report_state(rock_and_roll.report_text()) == "| real state |"
+    assert "| real state |" in model.llm.l_messages[0][1]["content"]
 
 
 def test_question_of_the_assistant_is_given_to_rock_and_roll():
@@ -310,6 +316,9 @@ def test_figures_of_the_calculated_object_stay_in_the_saved_file(chat, tmp_path)
     window.start_rock_and_roll()
     report = take_report_text(obj)
     assert FIGURES_HEADING in report and report.count("](data:image/png;base64,") == 1
+    # the program writes the state of the model: chi_sq/n of one calculation
+    state = take_report_state(report)
+    assert "at the end of the session R&R 1" in state and "| pd_pnd | model | 13.75 | 658 |" in state
     f_name = tmp_path / "analysed.rcif"
     f_name.write_text(obj.to_cif())
     obj_2 = cryspy.load_file(str(f_name))
