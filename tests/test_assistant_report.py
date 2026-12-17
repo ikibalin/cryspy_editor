@@ -1,4 +1,4 @@
-"""The report of Rock and Roll: its parts (the analysis of R@R, the figures
+"""The report of Rock and Roll: its parts (the analysis of R&R, the figures
 and the log of the program) and its view (functions without the item
 _report_md of CrysPy, so they run with any CrysPy)."""
 import base64
@@ -18,35 +18,35 @@ from cryspy_editor.widgets.assistant_report import (
 )
 
 ANALYSIS = "# Analysis of Fe3O4\n\nThe scale is refined: chi_sq/n 20.1 -> 13.7.\n\n## Next steps\n\nCheck the zero shift."
-FIGURES = "*Figures of CrysPy at the end of the session R@R 1.*\n\n![pnd: fit](data:image/png;base64,AAAA)"
-LOG = ("- 2026-12-03 10:00 · R@R 1.1: What does the file hold? → `summarize_object` ✓\n"
-       "- 2026-12-03 10:01 · R@R 1.2: Refine the scale. → `refine` ✓")
+FIGURES = "*Figures of CrysPy at the end of the session R&R 1.*\n\n![pnd: fit](data:image/png;base64,AAAA)"
+LOG = ("- 2026-12-03 10:00 · R&R 1.1: What does the file hold? → `summarize_object` ✓\n"
+       "- 2026-12-03 10:01 · R&R 1.2: Refine the scale. → `refine` ✓")
 
 
 def test_parts_of_the_report():
     report = form_report(ANALYSIS, FIGURES, LOG)
     assert report.index(ANALYSIS) < report.index(FIGURES_HEADING) < report.index(LOG_HEADING)
     assert split_report(report) == (ANALYSIS, FIGURES, LOG)
-    # the parts are found in any order, the text of R@R is all the rest
+    # the parts are found in any order, the text of R&R is all the rest
     report_2 = f"{LOG_HEADING}\n\n{LOG}\n\n{FIGURES_HEADING}\n\n{FIGURES}"
     assert split_report(ANALYSIS + "\n\n" + report_2) == (ANALYSIS, FIGURES, LOG)
     assert split_report("") == ("", "", "")
     assert form_report("", "", "") == ""
     assert form_report(ANALYSIS, "", "") == ANALYSIS + "\n"
-    # "## Log of R@R" inside a line is not a heading
+    # "## Log of R&R" inside a line is not a heading
     assert split_report(f"The {LOG_HEADING} is kept.") == (f"The {LOG_HEADING} is kept.", "", "")
 
 
 def test_sessions_are_counted_in_the_log_and_in_older_reports():
     assert take_next_session("") == 1
     assert take_next_session(form_report(ANALYSIS, "", LOG)) == 2
-    assert take_next_session("# Report\n\n## R@R 3 · 2026-11-30 10:00\n\nText.") == 4  # the report of 0.21.x
+    assert take_next_session("# Report\n\n## R&R 3 · 2026-11-30 10:00\n\nText.") == 4  # the report of 0.21.x
 
 
 def test_log_line_has_the_actions_really_done():
     l_action = [("calculate", {}, "chi_sq/n = 2.3"), ("refine", {"a": 1}, "Error: no parameter")]
     line = form_log_line(2, 3, "Calculate\nand refine.", l_action, False)
-    assert line.split("\n")[0].endswith("R@R 2.3: Calculate and refine. → `calculate` ✓, `refine` ✗")
+    assert line.split("\n")[0].endswith("R&R 2.3: Calculate and refine. → `calculate` ✓, `refine` ✗")
     assert form_log_line(1, 1, "Hi", [], False).endswith("→ no action")
     assert form_log_line(1, 1, "Hi", [], True).endswith("→ asks a question")
     assert "..." in form_log_line(1, 1, "x" * 500, [], False)
@@ -54,19 +54,21 @@ def test_log_line_has_the_actions_really_done():
 
 
 def test_log_entry_lets_a_person_follow_the_session():
-    """Below the line of a request: why R@R asked, every action with its
-    arguments and result, the question of the assistant or its answer
-    when it did nothing; R@R itself reads only the lines of the requests."""
+    """Below the line of a request: why R&R asked, every action with its
+    arguments and result (a question of an action is its result), the
+    answer or the question of the assistant when it did no action; R&R
+    itself reads only the lines of the requests."""
     l_action = [("call_method", {"method": "adapt_background_points"}, "pd_pnpd: 17 background points")]
-    entry = form_log_line(1, 2, "Define the background.", l_action, True, reason="No background yet.",
-                          reply_text="Replace the 111 points?\nyes / cancel")
+    entry = form_log_line(1, 2, "Define the background.", l_action, False, reason="No background yet.",
+                          reply_text="pd_pnpd: 17 background points")
     l_line = entry.split("\n")
-    assert l_line[0].endswith("R@R 1.2: Define the background. → `call_method` ✓, asks a question")
+    assert l_line[0].endswith("R&R 1.2: Define the background. → `call_method` ✓")
     assert l_line[1:] == ["  - why: No background yet.",
-                          '  - `call_method` {"method": "adapt_background_points"}: pd_pnpd: 17 background points',
-                          "  - question: Replace the 111 points? yes / cancel"]
+                          '  - `call_method` {"method": "adapt_background_points"}: pd_pnpd: 17 background points']
     entry = form_log_line(1, 3, "Is it done?", [], False, reply_text="Yes.")
     assert entry.split("\n")[1:] == ["  - answer: Yes."]
+    entry = form_log_line(1, 4, "Define it.", [], True, reply_text="Which least distance?\n(5 by default)")
+    assert entry.split("\n")[1:] == ["  - question: Which least distance? (5 by default)"]
     assert "..." in form_log_line(1, 1, "Hi", [("show_item", {}, "x" * 1000)], False)
     assert take_log_requests(entry + "\n" + form_log_line(1, 4, "Hi", [], False)) == \
         [entry.split("\n")[0], form_log_line(1, 4, "Hi", [], False)]
@@ -94,3 +96,13 @@ def test_view_shows_images_of_the_report(qapp):
     assert label.sizeHint().width() >= 40 and label.sizeHint().height() >= 30
     label.setText(cryspy.md_to_html("![fit](data:image/png;base64,AAAA)"))  # not an image
     assert label.sizeHint().width() < 40
+
+
+def test_report_of_the_old_label_is_read():
+    """Reports of CrysPy Editor 1.18 name the agent R@R: their parts and
+    sessions are read, and the report is written again with R&R."""
+    old = "# Analysis\n\nText.\n\n## Log of R@R\n\n- 2026-12-16 20:31 · R@R 2.1: Hi → no action\n"
+    analysis, figures, log = split_report(old)
+    assert analysis == "# Analysis\n\nText." and log.startswith("- 2026-12-16 20:31 · R@R 2.1: Hi")
+    assert take_next_session(old) == 3
+    assert "## Log of R&R" in form_report(analysis, figures, log)

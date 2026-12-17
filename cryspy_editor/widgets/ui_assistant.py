@@ -83,7 +83,7 @@ L_MODES = (
                          "_report_md of the file (its memory; shown in the View tab, saved with the file). "
                          "The assistant works on the model of the file: History and Undo keep the state "
                          "before every request. Choosing it starts it; words typed in the input line before "
-                         "are the goal of R@R for the session (e.g. 'find the magnetic structure from the "
+                         "are the goal of R&R for the session (e.g. 'find the magnetic structure from the "
                          "data', 'write a report of the current analysis'). Stop ends it; then the mode is "
                          "Act again"),
 )
@@ -494,7 +494,7 @@ class LoadWorker(QObject):
 
 # the progress of a long action is shown at most every PROGRESS_INTERVAL s
 PROGRESS_INTERVAL = 0.5
-# the report of R@R is shown again at most once in this time (ms): the tree
+# the report of R&R is shown again at most once in this time (ms): the tree
 # and the tabs of a large file are slow to make, and the user works there
 RR_RENEW_INTERVAL = 3000
 
@@ -570,7 +570,7 @@ class AskWorker(QObject):
 
 
 class RockAndRollWorker(QObject):
-    """Runs RockAndRoll.next_turn in a background thread: R@R reads the
+    """Runs RockAndRoll.next_turn in a background thread: R&R reads the
     reply of the assistant and gives its next request (it does not touch
     the object; the window writes its report)."""
 
@@ -652,7 +652,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     signal_object_changed = pyqtSignal()
     signal_model_loaded = pyqtSignal(str)  # model path, empty if failed
-    # R@R wrote the report: the main window shows it; True when the item
+    # R&R wrote the report: the main window shows it; True when the item
     # _report_md was added (the tree of the object changes)
     signal_report_changed = pyqtSignal(bool)
     signal_book_full = pyqtSignal()  # the book of complaints is full: told once (AssistantController)
@@ -677,7 +677,7 @@ class AssistantWindow(QtWidgets.QWidget):
         self.thread = None
         self.worker = None
         self.next_step = None  # started when the running thread has ended (_after_thread)
-        # Rock and Roll: the session of R@R, the Stop of the person, and the
+        # Rock and Roll: the session of R&R, the Stop of the person, and the
         # renewals of the view of its report (renew_report)
         self.rock_and_roll: Optional[RockAndRoll] = None
         self.flag_rr_stop = False
@@ -744,7 +744,7 @@ class AssistantWindow(QtWidgets.QWidget):
         layout_input = QtWidgets.QHBoxLayout()
         layout_input.addWidget(self.input_line, 1)
         layout_buttons = QtWidgets.QVBoxLayout()
-        # Act, Plan (Assistant.ask_plan) or Rock and Roll (R@R asks the assistant in
+        # Act, Plan (Assistant.ask_plan) or Rock and Roll (R&R asks the assistant in
         # place of the person, assistant_rock_and_roll): choosing it starts nothing
         self.combo_mode = QtWidgets.QComboBox()
         for index, (key, label, tooltip) in enumerate(L_MODES):
@@ -1052,7 +1052,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def on_mode_chosen(self, index: int):
         """The user chose a mode in the list: Rock and Roll starts at once,
-        with the words typed in the input line as the goal of R@R (at
+        with the words typed in the input line as the goal of R&R (at
         its end the mode is Act again, so a next request never starts it)."""
         self.input_line.setPlaceholderText(PLACEHOLDER_RR if self.mode() == MODE_RR else PLACEHOLDER)
         if self.mode() == MODE_RR and not self.is_busy() and not self.take_assistant().is_asking():
@@ -1061,9 +1061,9 @@ class AssistantWindow(QtWidgets.QWidget):
             self.start_rock_and_roll(remark)
 
     def start_rock_and_roll(self, remark: str = ""):
-        """Rock and Roll: R@R (RockAndRoll) takes the place of the person in
+        """Rock and Roll: R&R (RockAndRoll) takes the place of the person in
         the chat; a goal typed by the person is shown under 'You:' and
-        given to R@R for the whole session."""
+        given to R&R for the whole session."""
         if self.is_busy():
             return
         if remark:
@@ -1086,7 +1086,7 @@ class AssistantWindow(QtWidgets.QWidget):
         self.run_rock_and_roll_turn(None)
 
     def run_rock_and_roll_turn(self, reply: Optional[dict]):
-        """R@R reads the reply of the assistant (None at the start) in a
+        """R&R reads the reply of the assistant (None at the start) in a
         thread and gives its next request (on_rock_and_roll_turn)."""
         self._set_working(PLACEHOLDER_RR_THINKING)
         worker = RockAndRollWorker(self.rock_and_roll, reply)
@@ -1094,8 +1094,8 @@ class AssistantWindow(QtWidgets.QWidget):
         self._start_thread(worker, self.on_rock_and_roll_turn, self.on_rock_and_roll_error)
 
     def on_rock_and_roll_turn(self, turn: dict):
-        """The request of R@R is sent to the assistant as a request of the
-        person, under 'R@R:'; or Rock and Roll ends."""
+        """The request of R&R is sent to the assistant as a request of the
+        person, under 'R&R:'; or Rock and Roll ends."""
         self.write_report(self.rock_and_roll.report_text())
         if self.flag_rr_stop:
             self.finish_rock_and_roll(RR_STOPPED)
@@ -1187,7 +1187,7 @@ class AssistantWindow(QtWidgets.QWidget):
         self.input_line.setFocus()
 
     def write_report(self, text: str) -> bool:
-        """The report of R@R written into the object of the file, in the
+        """The report of R&R written into the object of the file, in the
         thread of the window and while no request runs; the main window
         shows it at once, or after RR_RENEW_INTERVAL when it was renewed
         just before."""
@@ -1232,7 +1232,7 @@ class AssistantWindow(QtWidgets.QWidget):
         flag_question = bool(result.get("question", False))
         if result.get("flag_object_changed", False):
             self.signal_object_changed.emit()
-        if self.rock_and_roll is not None:  # R@R reads the reply and answers it
+        if self.rock_and_roll is not None:  # R&R reads the reply and answers it
             l_option = self.take_answer_options() if flag_question else []
             self.rock_and_roll.add_reply(result)
             self.write_report(self.rock_and_roll.report_text())
@@ -1268,7 +1268,7 @@ class AssistantWindow(QtWidgets.QWidget):
 
 def take_saved_mode(d_setup: dict) -> str:
     """The mode of the last session: Act or Plan ("assistant_plan_mode" of
-    older versions is Plan). R@R is not taken again: it would start the
+    older versions is Plan). R&R is not taken again: it would start the
     analysis by itself at the next request."""
     mode = d_setup.get("assistant_mode")
     if mode is None:
@@ -1303,7 +1303,7 @@ class AssistantController(QObject):
         self.window.signal_model_loaded.connect(self.on_model_loaded)
         # not in the middle of the reply that filled it: after it is shown
         self.window.signal_book_full.connect(lambda: QtCore.QTimer.singleShot(0, self.on_book_full))
-        # the report grows as R@R works: the main window shows it again
+        # the report grows as R&R works: the main window shows it again
         renew = getattr(main_window, "renew_report_view", None)
         if renew is not None:
             self.window.signal_report_changed.connect(renew)

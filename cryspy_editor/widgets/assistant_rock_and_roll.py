@@ -1,8 +1,8 @@
-"""Mode Rock and Roll of the AI assistant (R@R in the chat), without Qt.
+"""Mode Rock and Roll of the AI assistant (R&R in the chat), without Qt.
 
 Two agents talk in the chat. The AI Assistant is the ordinary one: it does
 the calculations, refinements and recipes it is asked for and answers
-(Assistant.ask, as for a person). R@R takes the place of the person: it
+(Assistant.ask, as for a person). R&R takes the place of the person: it
 reads every reply, analyses it, keeps its report (_report_md, its memory;
 the assistant never reads it) and sends the next request, or the answer to
 a question of the assistant, through the same chat. It stops when the
@@ -10,7 +10,7 @@ analysis is done, when nothing more is justified, after RR_MAX_REQUESTS
 requests, or when the person presses Stop.
 
 The window (ui_assistant) runs RockAndRoll.next_turn in a thread, shows
-its request under "R@R:" and sends it to the assistant; the assistant works
+its request under "R&R:" and sends it to the assistant; the assistant works
 on the object of the file, so History and Undo keep the state before every
 request.
 """
@@ -40,13 +40,13 @@ from cryspy_editor.widgets.assistant_report import (
 )
 
 MODE_NAME = "Rock and Roll"
-RR_MAX_REQUESTS = 30  # requests of R@R in one session
-N_MAX_MEMORY = 6000  # characters of the analysis of the report given to R@R
-N_MAX_LOG_LINES = 15  # the last lines of the log given to R@R
-N_MAX_REPLY = 4000  # characters of the reply of the assistant given to R@R
+RR_MAX_REQUESTS = 30  # requests of R&R in one session
+N_MAX_MEMORY = 6000  # characters of the analysis of the report given to R&R
+N_MAX_LOG_LINES = 15  # the last lines of the log given to R&R
+N_MAX_REPLY = 4000  # characters of the reply of the assistant given to R&R
 MAX_RR_TOKENS = 3000
 
-RR_PROMPT = """You are R@R, a scientist who analyses the data and the model of the opened rcif
+RR_PROMPT = """You are R&R, a scientist who analyses the data and the model of the opened rcif
 file in CrysPy Editor (Rock and Roll mode). You do not run calculations yourself: you work with the
 AI Assistant of CrysPy Editor as a person does in its chat. It does what you ask (calculations,
 refinements, recipes of its CookBook, information about the object and the methods) and replies; its
@@ -105,7 +105,9 @@ A recipe runs many steps on all the experiments it is for: use it only when its 
 the model can describe these experiments; otherwise ask for the single steps.
 When a reply does not answer your request, do not repeat it: name the action ("Calculate the model.",
 "Diagnose the fit.") or ask in other words. When the assistant asks a question or asks to approve
-an action, answer it. Never invent numbers and never claim what the replies do not show. Stop when
+an action, answer it. Never invent numbers and never claim what the replies do not show: a parameter
+is refined only when a reply lists it under "Refined parameters" (the others kept their values), and
+chi_sq/n belongs to the calculation that gave it (a profile matching or a Rietveld model). Stop when
 the analysis is done, when data or actions are missing for the next step, or when no further step
 is justified.
 
@@ -154,7 +156,7 @@ RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assi
 RR_REPEATED = ("You sent this request before in this session and the reply is above: do not send it "
                "again. Use what the replies gave, ask for something else (another action, another "
                "experiment) or stop.")
-N_MAX_REPEATED = 5  # the last requests of R@R compared with a new one
+N_MAX_REPEATED = 5  # the last requests of R&R compared with a new one
 RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
 # once in a turn: an answer that is not the JSON object of the format (cut at the
 # limit of the tokens, or text) does not end the session
@@ -170,7 +172,7 @@ def take_json_object(text: str) -> Optional[dict]:
 
 
 def form_assistant_guide(cryspy_object) -> str:
-    """What R@R knows of the assistant before its first request, as the
+    """What R&R knows of the assistant before its first request, as the
     person sees it in the chat: what the assistant does, the requests
     proposed for this file (the buttons of an empty chat) and the recipes
     of the CookBook (the start of the answer to 'What can you do?')."""
@@ -189,7 +191,7 @@ def form_assistant_guide(cryspy_object) -> str:
     return "\n\n".join(ls_out)
 
 class RockAndRoll:
-    """One session of R@R: its report and its requests.
+    """One session of R&R: its report and its requests.
 
     model: the chat model (the same one as of the assistant); report_text:
     the report found in the file; remark: the goal of the person for the
@@ -199,7 +201,7 @@ class RockAndRoll:
     def __init__(self, model, report_text: str = "", remark: str = "", max_requests: int = RR_MAX_REQUESTS,
                  assistant: str = RR_ASSISTANT):
         self.model = model
-        self.assistant = assistant  # what R@R knows of the assistant (form_assistant_guide)
+        self.assistant = assistant  # what R&R knows of the assistant (form_assistant_guide)
         self.analysis, self.figures, self.log = split_report(report_text)
         self.complaints = take_report_complaints(report_text)  # of the sessions before, kept
         self.book = ComplaintsBook()  # the file of the complaints for the developers
@@ -216,7 +218,7 @@ class RockAndRoll:
         self.l_task = []  # the requests of this session (not the answers), the last ones compared with a new one
         self.flag_question = False
         self.question = ""  # the question of the assistant that self.request answers ("" for a new task)
-        self.reason = ""  # the analysis of R@R that led to self.request (in the log)
+        self.reason = ""  # the analysis of R&R that led to self.request (in the log)
         self.flag_calculated = False
 
     def report_text(self) -> str:
@@ -227,7 +229,7 @@ class RockAndRoll:
 
     def add_complaint(self, source: str, complaint: str, details: str = ""):
         """A complaint about the reply to the last request: in the part of
-        the report and, for R@R, in the book of the complaints (the
+        the report and, for R&R, in the book of the complaints (the
         assistant writes its own there) with the details of the reply for
         the developers (form_complaint_details)."""
         if not complaint or not is_collecting_complaints():
@@ -241,7 +243,7 @@ class RockAndRoll:
                           form_context(getattr(self.model, "model_name", "model"), MODE_NAME))
 
     def form_messages(self, reply: Optional[dict]) -> list:
-        """The prompt of R@R: its report (without the data of images), the
+        """The prompt of R&R: its report (without the data of images), the
         end of the log, the remark of the person and the last reply."""
         memory = RE_DATA_IMAGE.sub(r"![\1](image)", self.analysis).strip()
         ls_out = []
@@ -283,7 +285,7 @@ class RockAndRoll:
         return str(self.model.chat(messages, **kwargs))
 
     def next_turn(self, reply: Optional[dict] = None) -> dict:
-        """R@R reads the reply of the assistant (None at the start of the
+        """R&R reads the reply of the assistant (None at the start of the
         session), changes its report and gives {"request": the next request
         or the answer to the question of the assistant, "stop": the reason
         to stop (then "request" is None), "analysis": its analysis}."""

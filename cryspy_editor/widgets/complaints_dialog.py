@@ -34,7 +34,7 @@ BOOK_CONSENT = (
     "Keep the book of complaints and suggestions of the AI Assistant?\n\n"
     "What makes the work of the AI agents hard is written on this computer to the file\n{path}:\n"
     "the actions of the assistant that failed (with their arguments), the complaints of the assistant "
-    "about CrysPy and of R@R about the assistant, with your requests.\n\n"
+    "about CrysPy and of R&R about the assistant, with your requests.\n\n"
     "You read and correct the book in this window. Nothing is sent by itself: \"Send by e-mail...\" "
     "opens a letter in your mail program, \"Open a GitHub issue...\" a page of a new issue in your "
     "browser; you read it and send it or not. Switching the book off deletes it from this computer.")
