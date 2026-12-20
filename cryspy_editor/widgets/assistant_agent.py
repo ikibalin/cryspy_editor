@@ -15,6 +15,8 @@ it free of CrysPy Editor specifics (the tools come through run_tool).
 import json
 from typing import Callable, List, Optional
 
+from cryspy.assistant import give_result, keep_result, shorten_observation
+
 MAX_AGENT_STEPS = 12  # actions for one request by default (setting "max_steps")
 MAX_SAME_CALLS = 2  # the same action with the same arguments while the object is not changed by another one
 MAX_ERRORS_IN_ROW = 3  # failed actions one after another
@@ -27,6 +29,7 @@ N_MAX_GUIDE = 5000  # characters of a recipe or of the guide of recipes, kept to
 GUIDE_ACTIONS = ("get_recipe", "use_recipe", "get_recipe_guide")
 N_MAX_STEP_RESULT = 6  # lines of the result of an action shown to the user
 FINAL = "final"
+READ_RESULT = "read_result"  # the tool of CrysPy that reads a long result in parts
 ASK_ACTION = "ask_user"  # the questions of the model to the user (a tool of CrysPy)
 
 AGENT_RULES = """Work step by step: respond with ONE JSON object for ONE action:
@@ -39,8 +42,10 @@ is an Error, correct the arguments or choose another way; never repeat a failed
 call unchanged. When the user describes the steps, follow exactly them. When a
 recipe was taken with get_recipe, follow its steps. Judge each step by the
 change of chi_sq/n (R_F2 for single crystals) and the warnings in the results;
-undo_refinement returns to the state before a refinement that made it worse. Report only what the results show, with numbers;
-never claim a step that was not done."""
+undo_refinement returns to the state before a refinement that made it worse. A long result
+ends with "[... more lines not shown: read_result ...]": when you need those lines, read them
+with read_result (from a line or by words) instead of guessing them. Report only what the
+results show, with numbers; never claim a step that was not done."""
 # given to the loop when the person keeps the book of complaints (assistant_complaints)
 COMPLAINT_RULE = """Add to the final answer "complaint": "<text>" only when the library made the task hard (an
 action or a method you could not find or had to try several times, arguments you did not understand):
@@ -109,7 +114,8 @@ def shorten_old_observations(messages: list, n_prefix: int, l_keep: tuple = ()):
     l_index = [ind for ind in range(n_prefix, len(messages))
                if messages[ind]["role"] == "user" and ind not in l_keep]
     for ind in l_index[:-N_RECENT_OBSERVATIONS]:
-        messages[ind] = dict(messages[ind], content=cut_text(messages[ind]["content"], N_MAX_OLD_OBSERVATION))
+        messages[ind] = dict(messages[ind], content=shorten_observation(messages[ind]["content"],
+                                                                        N_MAX_OLD_OBSERVATION))
 
 
 class Agent:
@@ -200,16 +206,27 @@ class Agent:
 
         The result of a GUIDE_ACTIONS action (a recipe, also one used
         inside the recipe, or the guide of recipes) is followed to the end,
-        so it is given in full and never shortened."""
+        so it is given in full and never shortened. Another long result
+        is kept whole (keep_result of CrysPy) and given up to a line with
+        the notice of the lines left, read with the tool read_result."""
         state = self.state
         if on_step is not None:
             on_step(form_step_result_text(action, result))
         state["l_step"].append((thought, action, arguments, result))
         state["n_error"] = state["n_error"] + 1 if result.startswith("Error") else 0
         flag_guide = action in GUIDE_ACTIONS and not str(result).startswith("Error")
-        n_max = N_MAX_GUIDE if flag_guide else N_MAX_OBSERVATION
+        result_id = ""
+        if flag_guide:
+            s_result = cut_text(result, N_MAX_GUIDE)
+        else:
+            # a result that will be shortened (now or as an older one) is kept
+            # whole and read again with read_result
+            if len(result) > N_MAX_OLD_OBSERVATION and action != READ_RESULT:
+                result_id = keep_result(action, result)
+            s_result = give_result(action, result, N_MAX_OBSERVATION, result_id=result_id)
+        s_id = f" [{result_id}]" if result_id else ""
         state["messages"].append({"role": "user", "content": (
-            f"Result of {action}:\n{cut_text(result, n_max)}\n\n"
+            f"Result of {action}{s_id}:\n{s_result}\n\n"
             "Next action, or the final answer (JSON).")})
         if flag_guide:
             state["l_keep"].append(len(state["messages"]) - 1)
