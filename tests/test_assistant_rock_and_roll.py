@@ -1,4 +1,4 @@
-"""Rock and Roll (R@R in the chat): R@R takes the place of the person. It
+"""Rock and Roll (R&R in the chat): R&R takes the place of the person. It
 sends requests to the ordinary AI Assistant through the chat, answers its
 questions, analyses the replies and keeps its report _report_md (its
 memory); the assistant works on the object of the file."""
@@ -11,9 +11,11 @@ import pytest
 from cryspy_editor.widgets.assistant_report import (
     FIGURES_HEADING,
     LOG_HEADING,
+    STATE_HEADING,
     form_report,
     set_report_text,
     split_report,
+    take_report_state,
     take_report_text,
 )
 from cryspy_editor.widgets.assistant_rock_and_roll import (
@@ -37,7 +39,7 @@ F_POWDER = os.path.join(os.path.dirname(__file__), "..", "examples", "Fe3O4_5T_p
 
 
 def turn(request="", report_add="", report="", stop="", analysis="The reply is read."):
-    """Reply of the model as R@R."""
+    """Reply of the model as R&R."""
     d_turn = {"analysis": analysis, "report_add": report_add, "request": request}
     if report:
         d_turn["report"] = report
@@ -50,7 +52,7 @@ def take_length_a(obj) -> float:
     return obj.data_cell.cell.length_a
 
 
-# R@R alone (no Qt, no CrysPy object)
+# R&R alone (no Qt, no CrysPy object)
 
 def test_first_request_and_the_report_as_memory():
     model = make_model([turn("What does the file hold?", report_add="# Analysis report\n\nStarted.")])
@@ -59,12 +61,12 @@ def test_first_request_and_the_report_as_memory():
     assert d_turn == {"request": "What does the file hold?", "stop": None, "analysis": "The reply is read."}
     assert rock_and_roll.analysis == "# Analysis report\n\nStarted."
     messages = model.llm.l_messages[0]
-    assert "You are R@R" in messages[0]["content"] and "in English" in messages[0]["content"]
+    assert "You are R&R" in messages[0]["content"] and "in English" in messages[0]["content"]
     prompt = messages[1]["content"]
     assert "first analysis of this file" in prompt and "first request" in prompt
     assert "Goal of the person for this session: look at the background too" in prompt
     # the goal stays in the log of the report, the memory of the next sessions
-    assert "R@R 1.0: goal of the person: look at the background too" in rock_and_roll.report_text()
+    assert "R&R 1.0: goal of the person: look at the background too" in rock_and_roll.report_text()
 
 
 def test_rock_and_roll_knows_the_assistant_as_a_person_does():
@@ -110,7 +112,7 @@ def test_no_stop_before_the_first_request():
 
 
 def test_reply_of_the_assistant_is_analysed_and_logged():
-    report = form_report("# Analysis report\n\nOld text.", "", "- 2026-11-30 10:00 · R@R 1.1: Hi → no action")
+    report = form_report("# Analysis report\n\nOld text.", "", "- 2026-11-30 10:00 · R&R 1.1: Hi → no action")
     model = make_model([turn("Calculate the model."), turn(report="# Analysis report\n\nchi_sq/n = 2.3",
                                                            stop="The fit is good.")])
     rock_and_roll = RockAndRoll(model, report)
@@ -122,21 +124,25 @@ def test_reply_of_the_assistant_is_analysed_and_logged():
     assert d_turn["request"] is None and d_turn["stop"] == "The fit is good."
     prompt = model.llm.l_messages[1][1]["content"]
     assert "Your request: Calculate the model." in prompt and "[calculate] chi_sq/n = 2.3" in prompt
-    assert "Old text." in prompt and "R@R 1.1: Hi" in prompt  # the report and the log are its memory
+    assert "Old text." in prompt and "R&R 1.1: Hi" in prompt  # the report and the log are its memory
     rock_and_roll.finish(d_turn["stop"])
     analysis, figures, log = split_report(rock_and_roll.report_text())
-    assert analysis == "# Analysis report\n\nchi_sq/n = 2.3"  # rewritten by R@R
-    assert "R@R 1.1: Hi" in log and "R@R 2.1: Calculate the model. → `calculate` ✓" in log
-    assert log.endswith("R@R 2.1: stopped: The fit is good.")
+    assert analysis == "# Analysis report\n\nchi_sq/n = 2.3"  # rewritten by R&R
+    assert "R&R 1.1: Hi" in log and "R&R 2.1: Calculate the model. → `calculate` ✓" in log
+    assert log.endswith("R&R 2.1: stopped: The fit is good.")
     assert rock_and_roll.flag_calculated is True
 
 
 def test_the_parts_of_the_program_stay_its_own():
-    """R@R rewrites its analysis; the log and the figures it writes are not taken."""
-    model = make_model([turn("Next.", report=f"# New\n\n{LOG_HEADING}\n\n- invented line")])
-    rock_and_roll = RockAndRoll(model, form_report("# Old", "", "- real line"))
+    """R&R rewrites its analysis; the log, the figures and the state of the
+    model it writes are not taken; it reads the state of the program."""
+    model = make_model([turn("Next.", report=f"# New\n\n{LOG_HEADING}\n\n- invented line\n\n"
+                                              f"{STATE_HEADING}\n\n| invented |")])
+    rock_and_roll = RockAndRoll(model, form_report("# Old", "", "- real line", state="| real state |"))
     rock_and_roll.next_turn(None)
     assert split_report(rock_and_roll.report_text()) == ("# New", "", "- real line")
+    assert take_report_state(rock_and_roll.report_text()) == "| real state |"
+    assert "| real state |" in model.llm.l_messages[0][1]["content"]
 
 
 def test_question_of_the_assistant_is_given_to_rock_and_roll():
@@ -151,7 +157,7 @@ def test_question_of_the_assistant_is_given_to_rock_and_roll():
 
 
 def test_a_command_is_not_an_answer_to_a_question():
-    """In a real run R@R answered a question of a running recipe with the
+    """In a real run R&R answered a question of a running recipe with the
     recipe itself ('@magnetic_structure_k'): it is asked once more to answer;
     the request the assistant works on stays the one before the answers."""
     model = make_model([turn("@magnetic_structure_k"), turn("@magnetic_structure_k"), turn("yes"),
@@ -168,7 +174,7 @@ def test_a_command_is_not_an_answer_to_a_question():
 
 
 def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
-    """The chat shows the steps one by one and the reply was 'Done.': R@R
+    """The chat shows the steps one by one and the reply was 'Done.': R&R
     gets the reply with the results of the steps (text_all), the end of a
     long one too; a request sent before is not sent again."""
     model = make_model([turn("@summarize_object"), turn("@summarize_object"), turn("What is the temperature?")])
@@ -183,8 +189,8 @@ def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
 
 
 def test_an_answer_out_of_the_format_is_asked_again():
-    """A reply of R@R cut at the limit of the tokens (not a JSON object) does
-    not end the session: R@R is asked once again for the format."""
+    """A reply of R&R cut at the limit of the tokens (not a JSON object) does
+    not end the session: R&R is asked once again for the format."""
     model = make_model([turn("Hi"), '{"analysis": "The fit is bad", "report_add": "## Fit\n\nchi_sq/n is',
                         turn("Calculate the model.")])
     rock_and_roll = RockAndRoll(model)
@@ -220,7 +226,7 @@ def test_tools_outside_the_object_are_errors_in_rock_and_roll():
     assert not assistant.run_tool_checked("summarize_object", obj, {})[0].startswith("Error")
 
 
-# R@R and the assistant in the window
+# R&R and the assistant in the window
 
 @pytest.fixture
 def chat(qapp, monkeypatch):
@@ -255,18 +261,18 @@ def test_rock_and_roll_asks_the_assistant_like_a_person(chat):
         turn(report_add="a = 5.5 Å now.", stop="Nothing more to check.")])
     window.start_rock_and_roll()
     text = window.history_view.toPlainText()
-    assert "R@R:\nSet the cell length a to 5.5." in text and "AI:\n" in text and "You:" not in text
+    assert "R&R:\nSet the cell length a to 5.5." in text and "AI:\n" in text and "You:" not in text
     assert "Rock and Roll ended: Nothing more to check." in text
     # the assistant worked on the object of the file
     assert take_length_a(obj) == pytest.approx(5.5)
     analysis, _, log = split_report(take_report_text(obj))
     assert analysis == "# Analysis report\n\nThe cell is checked.\n\na = 5.5 Å now."
-    assert "R@R 1.1: Set the cell length a to 5.5. → `set_parameter` ✓" in log
+    assert "R&R 1.1: Set the cell length a to 5.5. → `set_parameter` ✓" in log
     assert "stopped: Nothing more to check." in log
     # the assistant never reads the report: it is not in its prompt
     prompt_assistant = json.dumps(window.assistant.model.llm.l_messages[1])
     assert "The cell is checked." not in prompt_assistant
-    # R@R read the reply of the assistant
+    # R&R read the reply of the assistant
     assert "The cell is set." in window.assistant.model.llm.l_messages[2][1]["content"]
     from cryspy_editor.widgets.ui_assistant import MODE_ACT
     assert window.mode() == MODE_ACT and window.rock_and_roll is None
@@ -281,7 +287,7 @@ def test_rock_and_roll_answers_the_questions_of_the_assistant(chat):
         turn(stop="Done.")], settings={"auto_approve": ["read"]})  # a change needs approval
     window.start_rock_and_roll()
     text = window.history_view.toPlainText()
-    assert "R@R:\nyes" in text
+    assert "R&R:\nyes" in text
     prompt = window.assistant.model.llm.l_messages[2][1]["content"]
     assert RR_QUESTION.format(task="Set the cell length a to 5.5.") in prompt and "Possible answers:" in prompt
     assert take_length_a(obj) == pytest.approx(5.5)
@@ -298,7 +304,7 @@ def test_stop_of_the_person_ends_rock_and_roll_after_the_running_step(chat):
     window.l_worker[-1].run()
     text = window.history_view.toPlainText()
     assert "Rock and Roll ended: Stopped by the person." in text
-    assert "R@R:\nCalculate the model." not in text  # the request is not sent
+    assert "R&R:\nCalculate the model." not in text  # the request is not sent
     assert window.assistant.model.llm.replies == []
     assert "stopped: Stopped by the person." in take_report_text(obj)
 
@@ -310,6 +316,9 @@ def test_figures_of_the_calculated_object_stay_in_the_saved_file(chat, tmp_path)
     window.start_rock_and_roll()
     report = take_report_text(obj)
     assert FIGURES_HEADING in report and report.count("](data:image/png;base64,") == 1
+    # the program writes the state of the model: chi_sq/n of one calculation
+    state = take_report_state(report)
+    assert "at the end of the session R&R 1" in state and "| pd_pnd | model | 13.75 | 658 |" in state
     f_name = tmp_path / "analysed.rcif"
     f_name.write_text(obj.to_cif())
     obj_2 = cryspy.load_file(str(f_name))
@@ -352,7 +361,7 @@ def test_modes_in_the_window(qapp, monkeypatch):
         window.combo_mode.setCurrentIndex(window.combo_mode.findData(MODE_RR))
         window.on_mode_chosen(window.combo_mode.currentIndex())
         assert l_start == [""]
-        # words typed before are the remark for R@R
+        # words typed before are the remark for R&R
         window.input_line.setText("look at the background too")
         window.on_mode_chosen(window.combo_mode.currentIndex())
         assert l_start[-1] == "look at the background too" and window.input_line.text() == ""
@@ -442,7 +451,7 @@ def test_rock_and_roll_in_real_threads(qapp):
             time.sleep(0.01)
         assert window.rock_and_roll is None and not window.is_busy()
         text = window.history_view.toPlainText()
-        assert text.count("R@R:\n") == 3 and "Rock and Roll ended: Done." in text
+        assert text.count("R&R:\n") == 3 and "Rock and Roll ended: Done." in text
         assert take_length_a(obj) == pytest.approx(5.5)
     finally:
         window.shutdown()

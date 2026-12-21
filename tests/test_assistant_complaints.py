@@ -128,7 +128,7 @@ def test_agent_loop_complains_and_writes_failed_steps(book_on):
 
 def test_command_shows_the_book(book_on):
     assistant = make_assistant([])
-    assistant.complaints.add("R@R", "Refine the scale.", "The reply did not refine anything.")
+    assistant.complaints.add("R&R", "Refine the scale.", "The reply did not refine anything.")
     result = assistant.ask("@complaints", None)
     assert "The reply did not refine anything." in result["text"] and result["actions"] == []
     assert assistant.ask("@complaints clear", None)["text"].startswith("The book of complaints is empty")
@@ -137,7 +137,7 @@ def test_command_shows_the_book(book_on):
 
 def test_report_keeps_the_part_of_the_complaints():
     report = form_report("# Analysis", "", "- log line", "- an old complaint")
-    assert report.index(COMPLAINTS_HEADING) < report.index("## Log of R@R")
+    assert report.index(COMPLAINTS_HEADING) < report.index("## Log of R&R")
     assert take_report_complaints(report) == "- an old complaint"
     assert split_report(report) == ("# Analysis", "", "- log line")
 
@@ -158,9 +158,9 @@ def test_rock_and_roll_complains_about_a_reply(book_on):
     l_line = complaints.split("\n")
     assert l_line[0] == "- a complaint of session 1"  # the parts of the program stay its own
     assert "AI Assistant" in l_line[1] and "No action describes the data blocks." in l_line[1]
-    assert "R@R 1.1 · R@R" in l_line[2] and "recipes instead of the data" in l_line[2]
+    assert "R&R 1.1 · R&R" in l_line[2] and "recipes instead of the data" in l_line[2]
     assert "What does the file hold?" in l_line[2] and "invented" not in complaints
-    # the complaint of R@R goes to the book of the developers too
+    # the complaint of R&R goes to the book of the developers too
     assert "recipes instead of the data" in rock_and_roll.book.form_text()
     assert "complaint" in model.llm.l_messages[0][0]["content"]
 
@@ -228,7 +228,7 @@ def test_window_proposes_the_book_without_one(qapp, monkeypatch):
 
 def test_window_corrects_and_deletes_the_book(qapp, monkeypatch, book_on):
     from PyQt5 import QtWidgets
-    ComplaintsBook().add("R@R", "Refine the scale.", "The reply did not refine anything.")
+    ComplaintsBook().add("R&R", "Refine the scale.", "The reply did not refine anything.")
     dialog, d_setup = make_dialog(qapp, monkeypatch, QtWidgets.QMessageBox.Yes)
     assert dialog.check_book.isChecked() and "did not refine anything" in dialog.text_book.toPlainText()
     dialog.show()
@@ -242,7 +242,7 @@ def test_window_corrects_and_deletes_the_book(qapp, monkeypatch, book_on):
     # Clear: only the heading is left
     dialog.clear_book()
     assert read_book().strip() == BOOK_HEADING and dialog.text_book.toPlainText().strip() == BOOK_HEADING
-    ComplaintsBook().add("R@R", "Refine the scale.", "The reply did not refine the scale.")
+    ComplaintsBook().add("R&R", "Refine the scale.", "The reply did not refine the scale.")
     dialog.load_book()
     l_url = []
     monkeypatch.setattr("PyQt5.QtGui.QDesktopServices.openUrl", lambda url: l_url.append(url.toString()) or True)
