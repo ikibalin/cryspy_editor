@@ -469,7 +469,7 @@ def test_answer_announcing_the_next_step_goes_on_step_by_step():
     assert result["text"] == "The cell has length_a, length_b, ..."
     # the model goes on from the result of the first action, which is not done again
     messages = assistant.model.llm.l_messages[1]
-    assert messages[-1]["content"].startswith("Result of summarize_object:")
+    assert messages[-1]["content"].startswith("Result of summarize_object")  # [r1] when it is long
     assert l_step[0].startswith("Step 1") and "summarize_object" in l_step[0]
 
 

@@ -325,7 +325,7 @@ def test_recipe_used_inside_a_recipe_is_kept_in_full():
     Agent(model, run_tool, ["use_recipe", "calc"], take_json_object).run("system", [], "go")
     l_content = [message["content"] for message in model.l_messages if message["role"] == "user"]
     assert any(inner in content for content in l_content)
-    assert sum("[...cut...]" in content for content in l_content) >= 2  # older results of calc
+    assert sum("[...shortened:" in content for content in l_content) >= 2  # older results of calc
 
 
 def test_fit_messages_keeps_the_rules_at_the_end_of_the_system_message():
@@ -335,3 +335,31 @@ def test_fit_messages_keeps_the_rules_at_the_end_of_the_system_message():
     out = fit_messages(messages, 100, 900, lambda text: len(text) // 4)
     assert "[...cut...]" in out[0]["content"] and out[0]["content"].endswith("RULES OF THE ANSWER")
     assert out[0]["content"].startswith("actions ")
+
+
+def test_long_result_is_read_in_parts_with_read_result():
+    # the model sees the start of a long result with the notice of the lines
+    # left and reads the line it needs with the tool read_result of CrysPy
+    from cryspy import call_assistant_tool
+    table = "\n".join(f"reflection {ind} : I = {10 * ind}" for ind in range(1, 301))
+    l_messages = []
+
+    def run_tool(name, cryspy_object, arguments):
+        if name == "read_result":
+            return call_assistant_tool(cryspy_object, name, arguments)["text"], False
+        return table, False
+
+    model = CountingModel([step("show_table")])
+
+    def chat(messages, flag_json=False, schema=None):
+        l_messages.append(messages[-1]["content"])
+        if len(l_messages) == 2:  # the result of show_table: read the line of reflection 250
+            result_id = l_messages[-1].split("[", 1)[1].split("]", 1)[0]
+            return step("read_result", {"id": result_id, "words": "2500"})
+        return CountingModel.chat(model, messages, flag_json, schema)
+    model.chat = chat
+    Agent(model, run_tool, ["show_table", "read_result"], take_json_object).run("system", [], "go")
+    assert "more lines of 300 not shown: read_result id" in l_messages[1]
+    assert "reflection 250 :" not in l_messages[1]
+    assert "250: reflection 250 : I = 2500" in l_messages[2]
+    assert "not shown" not in l_messages[2]  # the part read fits: it is not kept again

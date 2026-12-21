@@ -15,6 +15,8 @@ import os
 import re
 from typing import Callable, Dict, List, Optional
 
+from cryspy.assistant import give_result
+
 from cryspy_editor.widgets.assistant_agent import (
     ASK_ACTION,
     MAX_AGENT_STEPS,
@@ -923,7 +925,8 @@ class Assistant:
             answer = NOTHING_DONE
         # the answer to a question is made from the results (no more actions)
         if self.dialog is None and any(is_answer_tool(action) for action, _, _ in l_action):
-            s_result = "\n\n".join(f"Result of {action}:\n{result[:N_MAX_RESULT]}" for action, _, result in l_action)
+            s_result = "\n\n".join(f"Result of {action}:\n{give_result(action, result, N_MAX_RESULT)}"
+                                   for action, _, result in l_action)
             messages.append({"role": "assistant", "content": raw})
             messages.append({"role": "user", "content": (
                 f"{s_result}\n\nThe actions are done. Answer the request \"{question}\" only from these results, "
