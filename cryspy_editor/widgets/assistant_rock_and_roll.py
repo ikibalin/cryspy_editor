@@ -37,6 +37,7 @@ from cryspy_editor.widgets.assistant_report import (
     take_next_session,
     take_report_complaints,
     take_report_language,
+    take_report_plan,
     take_report_state,
 )
 
@@ -74,7 +75,13 @@ After every reply:
    uncertainties, decisions; "" when the reply brings nothing new. Never repeat the status or the
    next step at every request: rewrite the report instead. The program keeps the log of your
    requests and the figures itself.
-3. Ask the assistant the next request, or answer its question.
+3. Keep your plan (key "plan", the whole plan): the steps of the analysis as a Markdown checklist,
+   "- [x] <step done> (<its result>)" and "- [ ] <step to do>". Write it with your first request, mark a
+   step done when its reply came, and rewrite the steps to come when the results change them (a model
+   that fails, a check that is needed). The plan is given back to you at every request and the person
+   reads it in the report: follow it, so that no step is forgotten; leave the key out when it does not
+   change.
+4. Ask the assistant the next request, or answer its question.
 
 Ask one clear request at a time, as a person types it, in plain words ("What does the file hold?",
 "Calculate the model and diagnose the fit.", "Find the propagation vectors.", "Refine the scale
@@ -121,7 +128,8 @@ Respond with one JSON object only, in one of two forms. To go on (almost always)
  "request": "<the next request to the assistant, or the answer to its question>"}}
 To end the analysis, "stop" instead of "request" (then nothing is asked):
 {{"analysis": "...", "report_add": "...", "stop": "<why the analysis ends>"}}
-Add "report": "<the whole new report>" only when you rewrite your report.{complaint}
+Add "report": "<the whole new report>" only when you rewrite your report, and "plan": "<the whole plan>"
+when it changes.{complaint}
 Write the analysis, the report and the requests in {language}."""
 
 # when the person keeps the book of complaints (assistant_complaints)
@@ -136,6 +144,8 @@ reply was good. A complaint of the assistant itself about CrysPy is in its reply
 developers of CrysPy") and is kept by the program."""
 RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant: with an empty "
             "report, learn first what the experiments of the file measured and what the model holds.")
+RR_NO_PLAN = ("You have no plan yet: write it with this request (key \"plan\"), the steps you see now; you "
+              "will rewrite it when the replies show more.")
 RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
                        "assistant: what you do not know about the file is your first request. Give it now.")
 # what the person sees of the assistant before the first request (form_assistant_guide)
@@ -223,6 +233,7 @@ class RockAndRoll:
         self.analysis, self.figures, self.log = split_report(report_text)
         self.complaints = take_report_complaints(report_text)  # of the sessions before, kept
         self.state = take_report_state(report_text)  # the state of the model of the last session
+        self.plan = take_report_plan(report_text)  # the checklist of R&R, kept between the sessions
         self.book = ComplaintsBook()  # the file of the complaints for the developers
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
@@ -241,7 +252,7 @@ class RockAndRoll:
         self.flag_calculated = False
 
     def report_text(self) -> str:
-        return form_report(self.analysis, self.figures, self.log, self.complaints, self.state)
+        return form_report(self.analysis, self.figures, self.log, self.complaints, self.state, self.plan)
 
     def add_log_line(self, line: str):
         self.log = f"{self.log}\n{line}".strip()
@@ -270,6 +281,7 @@ class RockAndRoll:
             ls_out.append(RR_LONG_MEMORY.format(n=N_MAX_MEMORY))
             memory = "..." + memory[len(memory) - N_MAX_MEMORY:]
         ls_out.append(f"Your report:\n{memory or '(empty: this is the first analysis of this file)'}")
+        ls_out.append(f"Your plan:\n{self.plan}" if self.plan else RR_NO_PLAN)
         if self.state:
             ls_out.append(f"The state of the model at the end of the last session (by the program):\n{self.state}")
         l_log = take_log_requests(self.log)[-N_MAX_LOG_LINES:]  # without the details
@@ -338,9 +350,12 @@ class RockAndRoll:
         report = str(d_turn.get("report") or "").strip()
         if report:
             self.analysis = split_report(report)[0]  # the parts of the program stay its own
+            self.take_plan(take_report_plan(report))
         report_add = str(d_turn.get("report_add") or "").strip()
         if report_add:
             self.analysis = f"{self.analysis}\n\n{split_report(report_add)[0]}".strip()
+            self.take_plan(take_report_plan(report_add))
+        self.take_plan(d_turn.get("plan"))
         analysis = str(d_turn.get("analysis") or "").strip()
         # a request goes on: "stop" counts only without one (a model fills every
         # key of the format, also "stop" next to its first request)
@@ -356,6 +371,16 @@ class RockAndRoll:
             self.task = request
             self.l_task.append(request)
         return {"request": request, "stop": None, "analysis": analysis}
+
+    def take_plan(self, plan):
+        """The whole new plan of R&R (key "plan": a text or a list of the
+        steps; the part "## Plan of R&R" of its report) replaces the old
+        one; nothing changes without one."""
+        if isinstance(plan, (list, tuple)):
+            plan = "\n".join(str(step).strip() for step in plan if str(step).strip())
+        plan = split_report(str(plan or ""))[0].strip()
+        if plan:
+            self.plan = plan
 
     def is_repeated(self, request: str) -> bool:
         """The same request (up to case and spaces) as one of the last ones."""

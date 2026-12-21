@@ -8,6 +8,10 @@ it. It has these parts:
 
 - the analysis, written and rewritten by R&R as it wants: the reasoning
   and the conclusions;
+- "## Plan of R&R": the steps of the analysis as a checklist ("- [x]" done,
+  "- [ ]" to do), written by R&R, marked as the steps are done and
+  rewritten when the results change the steps to come; it is given back to
+  R&R at every request, so that no step is forgotten;
 - "## State of the model": the experiments with chi_sq/n, the crystals,
   the profile and the parameters marked for refinement at the end of the
   last session, by the program from the object
@@ -42,8 +46,10 @@ FIGURES_HEADING = f"## Figures of {RR_LABEL}"
 LOG_HEADING = f"## Log of {RR_LABEL}"
 COMPLAINTS_HEADING = "## Book of complaints and suggestions"
 STATE_HEADING = "## State of the model"
-# the parts of the program, in this order
-L_PART_HEADING = (STATE_HEADING, COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)
+PLAN_HEADING = f"## Plan of {RR_LABEL}"
+# the parts apart from the analysis, in this order (the plan is written by R&R,
+# the other ones by the program)
+L_PART_HEADING = (PLAN_HEADING, STATE_HEADING, COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)
 RE_PART_HEADING = re.compile(rf"^(?:{'|'.join(re.escape(heading) for heading in L_PART_HEADING)})[ \t]*$",
                              re.MULTILINE)
 RE_DATA_IMAGE = re.compile(r"!\[([^\]]*)\]\(data:[^)]*\)")
@@ -106,6 +112,11 @@ def form_state_markdown(cryspy_object, session: int) -> str:
             f"present parameters.*\n\n{state}")
 
 
+def take_report_plan(text: str) -> str:
+    """The body of the part "## Plan of R&R"."""
+    return split_report_parts(text).get(PLAN_HEADING, "")
+
+
 def take_report_complaints(text: str) -> str:
     """The body of the part "## Book of complaints and suggestions"."""
     return split_report_parts(text).get(COMPLAINTS_HEADING, "")
@@ -126,10 +137,13 @@ def split_report_parts(text: str) -> dict:
     return {key: "".join(l_text).strip() for key, l_text in d_part.items()}
 
 
-def form_report(analysis: str, figures: str, log: str, complaints: str = "", state: str = "") -> str:
+def form_report(analysis: str, figures: str, log: str, complaints: str = "", state: str = "",
+                plan: str = "") -> str:
     """The report from its parts (split_report, take_report_complaints,
-    take_report_state)."""
+    take_report_state, take_report_plan)."""
     ls_out = [analysis.strip()] if analysis.strip() else []
+    if plan.strip():
+        ls_out.append(f"{PLAN_HEADING}\n\n{plan.strip()}")
     if state.strip():
         ls_out.append(f"{STATE_HEADING}\n\n{state.strip()}")
     if complaints.strip():

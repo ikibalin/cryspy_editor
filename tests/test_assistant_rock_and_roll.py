@@ -11,10 +11,12 @@ import pytest
 from cryspy_editor.widgets.assistant_report import (
     FIGURES_HEADING,
     LOG_HEADING,
+    PLAN_HEADING,
     STATE_HEADING,
     form_report,
     set_report_text,
     split_report,
+    take_report_plan,
     take_report_state,
     take_report_text,
 )
@@ -23,6 +25,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_LIMIT,
     RR_LONG_MEMORY,
     RR_NO_FORMAT,
+    RR_NO_PLAN,
     RR_NO_CANCEL,
     RR_NO_REQUEST,
     RR_NO_STOP_AT_START,
@@ -40,9 +43,9 @@ from test_assistant import RCIF, make_assistant, make_model, reply
 F_POWDER = os.path.join(os.path.dirname(__file__), "..", "examples", "Fe3O4_5T_powder_1d", "main.rcif")
 
 
-def turn(request="", report_add="", report="", stop="", analysis="The reply is read."):
-    """Reply of the model as R&R."""
-    d_turn = {"analysis": analysis, "report_add": report_add, "request": request}
+def turn(request="", report_add="", report="", stop="", analysis="The reply is read.", **d_key):
+    """Reply of the model as R&R (other keys: plan, save_model, ...)."""
+    d_turn = {"analysis": analysis, "report_add": report_add, "request": request, **d_key}
     if report:
         d_turn["report"] = report
     if stop:
@@ -133,6 +136,35 @@ def test_reply_of_the_assistant_is_analysed_and_logged():
     assert "R&R 1.1: Hi" in log and "R&R 2.1: Calculate the model. → `calculate` ✓" in log
     assert log.endswith("R&R 2.1: stopped: The fit is good.")
     assert rock_and_roll.flag_calculated is True
+
+
+def test_plan_of_rock_and_roll_is_its_memory_in_the_report():
+    """R&R writes its plan with the first request, marks the steps done and
+    rewrites the steps to come; the plan is given back at every request,
+    is a part of the report and is kept for the next session."""
+    plan_1 = "- [ ] Learn the experiments\n- [ ] Profile matching"
+    plan_2 = "- [x] Learn the experiments (one powder, 5 T)\n- [ ] Define the background\n- [ ] Profile matching"
+    model = make_model([turn("What does the file hold?", plan=plan_1), turn("Define the background.", plan=plan_2),
+                        turn(stop="Done.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    assert RR_NO_PLAN in model.llm.l_messages[0][1]["content"]
+    rock_and_roll.next_turn({"text": "One powder pattern at 5 T."})
+    assert f"Your plan:\n{plan_1}" in model.llm.l_messages[1][1]["content"]
+    rock_and_roll.next_turn({"text": "Done."})
+    assert f"Your plan:\n{plan_2}" in model.llm.l_messages[2][1]["content"]
+    text = rock_and_roll.report_text()
+    assert take_report_plan(text) == plan_2 and f"{PLAN_HEADING}\n\n{plan_2}" in text
+    assert split_report(text)[0] == ""  # not in the analysis
+    # the next session reads it; a list of steps or the part of a new report is a plan too
+    model = make_model([turn("Next.", plan=["- [x] a", "- [ ] b"]),
+                        turn("And next.", report=f"# New\n\n{PLAN_HEADING}\n\n- [x] a\n- [x] b")])
+    rock_and_roll = RockAndRoll(model, text)
+    rock_and_roll.next_turn(None)
+    assert f"Your plan:\n{plan_2}" in model.llm.l_messages[0][1]["content"]
+    assert rock_and_roll.plan == "- [x] a\n- [ ] b"
+    rock_and_roll.next_turn({"text": "Done."})
+    assert rock_and_roll.plan == "- [x] a\n- [x] b" and split_report(rock_and_roll.report_text())[0] == "# New"
 
 
 def test_the_parts_of_the_program_stay_its_own():
