@@ -12,6 +12,11 @@ it. It has these parts:
   "- [ ]" to do), written by R&R, marked as the steps are done and
   rewritten when the results change the steps to come; it is given back to
   R&R at every request, so that no step is forgotten;
+- "## Models tried by R&R": the models R&R saved to compare them (its name
+  and why, the request after which it was saved, chi_sq/n of every
+  experiment by the program, cryspy.assistant.form_fit_summary) and the
+  model it chose with its motivation; the models themselves are kept in
+  History of CrysPy Editor for the session of the program;
 - "## State of the model": the experiments with chi_sq/n, the crystals,
   the profile and the parameters marked for refinement at the end of the
   last session, by the program from the object
@@ -47,9 +52,11 @@ LOG_HEADING = f"## Log of {RR_LABEL}"
 COMPLAINTS_HEADING = "## Book of complaints and suggestions"
 STATE_HEADING = "## State of the model"
 PLAN_HEADING = f"## Plan of {RR_LABEL}"
+MODELS_HEADING = f"## Models tried by {RR_LABEL}"
+MODELS_TABLE = ("| Model | Saved after | chi_sq/n (by the program) | Why |", "|---|---|---|---|")
 # the parts apart from the analysis, in this order (the plan is written by R&R,
 # the other ones by the program)
-L_PART_HEADING = (PLAN_HEADING, STATE_HEADING, COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)
+L_PART_HEADING = (PLAN_HEADING, MODELS_HEADING, STATE_HEADING, COMPLAINTS_HEADING, FIGURES_HEADING, LOG_HEADING)
 RE_PART_HEADING = re.compile(rf"^(?:{'|'.join(re.escape(heading) for heading in L_PART_HEADING)})[ \t]*$",
                              re.MULTILINE)
 RE_DATA_IMAGE = re.compile(r"!\[([^\]]*)\]\(data:[^)]*\)")
@@ -99,6 +106,20 @@ def take_report_state(text: str) -> str:
     return split_report_parts(text).get(STATE_HEADING, "")
 
 
+def form_fit_line(cryspy_object) -> str:
+    """chi_sq/n of every experiment of the object in one line, by the
+    program (cryspy.assistant.form_fit_summary: one calculation); "" with
+    an older CrysPy or when the calculation cannot be made."""
+    try:
+        from cryspy.assistant import form_fit_summary
+    except ImportError:
+        return ""
+    try:
+        return form_fit_summary(cryspy_object)
+    except Exception:  # noqa: BLE001 - the model is kept without the numbers
+        return ""
+
+
 def form_state_markdown(cryspy_object, session: int) -> str:
     """The state of the model at the end of a session of R&R, written by
     the program from the object (cryspy.assistant.form_model_state: one
@@ -115,6 +136,32 @@ def form_state_markdown(cryspy_object, session: int) -> str:
 def take_report_plan(text: str) -> str:
     """The body of the part "## Plan of R&R"."""
     return split_report_parts(text).get(PLAN_HEADING, "")
+
+
+def take_report_models(text: str) -> str:
+    """The body of the part "## Models tried by R&R"."""
+    return split_report_parts(text).get(MODELS_HEADING, "")
+
+
+def form_table_cell(text) -> str:
+    """A text in one cell of a Markdown table: one line, no '|'."""
+    return " ".join(str(text).split()).replace("|", "/")
+
+
+def add_model_row(models: str, name: str, saved_after: str, fit: str, why: str) -> str:
+    """The part of the models with the row of a saved model at the end of
+    its table (the lines of the choices stay below it)."""
+    row = f"| {' | '.join(form_table_cell(text) or '-' for text in (name, saved_after, fit, why))} |"
+    l_line = models.strip().split("\n") if models.strip() else []
+    l_index = [index for index, line in enumerate(l_line) if line.startswith("|")]
+    if not l_index:
+        return "\n".join([*MODELS_TABLE, row, *([""] if l_line else []), *l_line])
+    return "\n".join([*l_line[:l_index[-1] + 1], row, *l_line[l_index[-1] + 1:]])
+
+
+def add_model_choice(models: str, line: str) -> str:
+    """The part of the models with the line of a choice at its end."""
+    return f"{models.strip()}\n\n{line}".strip()
 
 
 def take_report_complaints(text: str) -> str:
@@ -138,12 +185,14 @@ def split_report_parts(text: str) -> dict:
 
 
 def form_report(analysis: str, figures: str, log: str, complaints: str = "", state: str = "",
-                plan: str = "") -> str:
+                plan: str = "", models: str = "") -> str:
     """The report from its parts (split_report, take_report_complaints,
-    take_report_state, take_report_plan)."""
+    take_report_state, take_report_plan, take_report_models)."""
     ls_out = [analysis.strip()] if analysis.strip() else []
     if plan.strip():
         ls_out.append(f"{PLAN_HEADING}\n\n{plan.strip()}")
+    if models.strip():
+        ls_out.append(f"{MODELS_HEADING}\n\n{models.strip()}")
     if state.strip():
         ls_out.append(f"{STATE_HEADING}\n\n{state.strip()}")
     if complaints.strip():

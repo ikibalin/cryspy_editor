@@ -29,6 +29,8 @@ from cryspy_editor.widgets.assistant_complaints import (
 from cryspy_editor.widgets.assistant_report import (
     RE_DATA_IMAGE,
     RR_LABEL,
+    add_model_choice,
+    add_model_row,
     form_log_line,
     form_report,
     is_calculated,
@@ -37,6 +39,7 @@ from cryspy_editor.widgets.assistant_report import (
     take_next_session,
     take_report_complaints,
     take_report_language,
+    take_report_models,
     take_report_plan,
     take_report_state,
 )
@@ -109,6 +112,16 @@ Work as a crystallographer does:
    models (a ranking) belong to refined copies: the model of the file has them only when its own
    calculation gives them, so judge it by diagnose_fit after the model is added.
 4. A reply that names steps of a recipe not done means the work stopped before them: ask for them.
+5. When the data allow more than one model, try them and choose by the results (the polarized signal of
+   a paramagnet: a susceptibility tensor first when all the data were measured at one temperature and
+   field, a g-tensor or crystal field parameters when at several; two magnetic structures; with and
+   without an extinction). Write the models to try in your plan. Save the model of the file when the
+   steps of one model are done: "save_model": {{"name": "<short name>", "why": "<what the model is>"}}
+   (the program keeps it in History with chi_sq/n of every experiment, also save the start to try the
+   next model from it); "restore_model": "<name>" brings a model saved in this session back before your
+   request. At the end choose: "choose_model": {{"name": "<name>", "why": "<your motivation: chi_sq/n
+   of the experiments, the number of parameters, the physical sense>"}}; the program brings it back and
+   writes the models tried and your choice into the report.
 A recipe runs many steps on all the experiments it is for: use it only when its goal is yours and
 the model can describe these experiments; otherwise ask for the single steps.
 When a reply does not answer your request, do not repeat it: name the action ("Calculate the model.",
@@ -128,8 +141,9 @@ Respond with one JSON object only, in one of two forms. To go on (almost always)
  "request": "<the next request to the assistant, or the answer to its question>"}}
 To end the analysis, "stop" instead of "request" (then nothing is asked):
 {{"analysis": "...", "report_add": "...", "stop": "<why the analysis ends>"}}
-Add "report": "<the whole new report>" only when you rewrite your report, and "plan": "<the whole plan>"
-when it changes.{complaint}
+Add "report": "<the whole new report>" only when you rewrite your report, "plan": "<the whole plan>"
+when it changes, and "save_model", "restore_model" or "choose_model" (point 5 of the work) only to keep,
+bring back or choose a model.{complaint}
 Write the analysis, the report and the requests in {language}."""
 
 # when the person keeps the book of complaints (assistant_complaints)
@@ -144,6 +158,9 @@ reply was good. A complaint of the assistant itself about CrysPy is in its reply
 developers of CrysPy") and is kept by the program."""
 RR_START = ("A new session of {mode} starts. Give your first request to the AI Assistant: with an empty "
             "report, learn first what the experiments of the file measured and what the model holds.")
+RR_NO_MODEL = ("The program: no model \"{name}\" was saved in this session, so it is not brought back; "
+               "saved: {names}.")
+RR_MODEL_FAILED = "The program: the model \"{name}\" could not be {action}: {reason}."
 RR_NO_PLAN = ("You have no plan yet: write it with this request (key \"plan\"), the steps you see now; you "
               "will rewrite it when the replies show more.")
 RR_NO_STOP_AT_START = (f"You stopped before your first request. {RR_LABEL} never stops before it asks the "
@@ -234,6 +251,9 @@ class RockAndRoll:
         self.complaints = take_report_complaints(report_text)  # of the sessions before, kept
         self.state = take_report_state(report_text)  # the state of the model of the last session
         self.plan = take_report_plan(report_text)  # the checklist of R&R, kept between the sessions
+        self.models = take_report_models(report_text)  # the table of the models tried and the choices
+        self.d_model_text = {}  # name: rcif text of the models saved in this session (brought back by name)
+        self.l_note = []  # what the program tells R&R with the next reply (a model not brought back)
         self.book = ComplaintsBook()  # the file of the complaints for the developers
         self.session = take_next_session(report_text)
         self.language = take_report_language(self.analysis)
@@ -243,6 +263,7 @@ class RockAndRoll:
                               f"goal of the person: {self.remark}")
         self.max_requests = max_requests
         self.n_request = 0
+        self.n_answered = 0  # the request whose reply R&R read last (the models saved after it)
         self.request = ""
         self.task = ""  # the request the assistant works on; the answers to its questions go on with it
         self.l_task = []  # the requests of this session (not the answers), the last ones compared with a new one
@@ -252,7 +273,8 @@ class RockAndRoll:
         self.flag_calculated = False
 
     def report_text(self) -> str:
-        return form_report(self.analysis, self.figures, self.log, self.complaints, self.state, self.plan)
+        return form_report(self.analysis, self.figures, self.log, self.complaints, self.state, self.plan,
+                           self.models)
 
     def add_log_line(self, line: str):
         self.log = f"{self.log}\n{line}".strip()
@@ -282,6 +304,10 @@ class RockAndRoll:
             memory = "..." + memory[len(memory) - N_MAX_MEMORY:]
         ls_out.append(f"Your report:\n{memory or '(empty: this is the first analysis of this file)'}")
         ls_out.append(f"Your plan:\n{self.plan}" if self.plan else RR_NO_PLAN)
+        if self.models:
+            s_saved = ", ".join(self.d_model_text) or "none yet"
+            ls_out.append(f"The models you tried (by the program):\n{self.models}\n"
+                          f"Saved in this session, can be brought back: {s_saved}.")
         if self.state:
             ls_out.append(f"The state of the model at the end of the last session (by the program):\n{self.state}")
         l_log = take_log_requests(self.log)[-N_MAX_LOG_LINES:]  # without the details
@@ -298,10 +324,11 @@ class RockAndRoll:
                 n_start = N_MAX_REPLY // 3
                 s_reply = f"{s_reply[:n_start]}\n...\n{s_reply[n_start - N_MAX_REPLY:]}"
             ls_out.append(f"Your request: {self.request}\n\nReply of the AI Assistant:\n{s_reply}")
-            if reply.get("question"):
-                l_option = reply.get("answer_options") or []
-                s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
-                ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
+        ls_out.extend(self.l_note)
+        if reply is not None and reply.get("question"):
+            l_option = reply.get("answer_options") or []
+            s_option = f" Possible answers: {', '.join(l_option)}." if l_option else ""
+            ls_out.append(f"{RR_QUESTION.format(task=self.task)}{s_option}")
         ls_out.append(f"Request {self.n_request + 1} of at most {self.max_requests} in this session.")
         return [{"role": "system", "content": RR_PROMPT.format(language=self.language, assistant=self.assistant,
                                                          complaint=RR_COMPLAINT if is_collecting_complaints() else "")},
@@ -326,6 +353,7 @@ class RockAndRoll:
             return {"request": None, "stop": RR_LIMIT.format(n=self.max_requests), "analysis": ""}
         self.flag_question = bool(reply and reply.get("question"))
         messages = self.form_messages(reply)
+        self.l_note = []  # told once
         d_turn = take_json_object(self.chat(messages)) or {}
         if self.n_request == 0 and not str(d_turn.get("request") or "").strip():  # once: ask the assistant first
             messages.append({"role": "user", "content": RR_NO_STOP_AT_START})
@@ -357,12 +385,13 @@ class RockAndRoll:
             self.take_plan(take_report_plan(report_add))
         self.take_plan(d_turn.get("plan"))
         analysis = str(d_turn.get("analysis") or "").strip()
+        d_model = self.take_model_actions(d_turn)
         # a request goes on: "stop" counts only without one (a model fills every
         # key of the format, also "stop" next to its first request)
         request = str(d_turn.get("request") or "").strip()
         if not request:
             return {"request": None, "stop": str(d_turn.get("stop") or "").strip() or RR_NO_REQUEST,
-                    "analysis": analysis}
+                    "analysis": analysis, **d_model}
         self.n_request += 1
         self.request = request
         self.reason = analysis
@@ -370,7 +399,61 @@ class RockAndRoll:
         if not self.flag_question:
             self.task = request
             self.l_task.append(request)
-        return {"request": request, "stop": None, "analysis": analysis}
+        return {"request": request, "stop": None, "analysis": analysis, **d_model}
+
+    def take_model_actions(self, d_turn: dict) -> dict:
+        """The models R&R asks to save, bring back and choose, for the window
+        (it keeps the model of the file in History and brings one back):
+        {"save_model": (name, why) or None, "restore_model": name or None,
+        "choose_model": (name, why) or None}. A model not saved in this
+        session is not brought back, and R&R is told so."""
+        def take_name_why(value) -> tuple:
+            if isinstance(value, dict):
+                return " ".join(str(value.get("name") or "").split()), " ".join(str(value.get("why") or "").split())
+            return " ".join(str(value or "").split()), ""
+
+        self.n_answered = self.n_request  # the models are those after the reply to this request
+        name_save, why_save = take_name_why(d_turn.get("save_model"))
+        name_restore = take_name_why(d_turn.get("restore_model"))[0]
+        name_choose, why_choose = take_name_why(d_turn.get("choose_model"))
+        if name_restore and name_restore not in self.d_model_text:
+            self.add_note(RR_NO_MODEL.format(name=name_restore, names=", ".join(self.d_model_text) or "none"))
+            name_restore = ""
+        return {"save_model": (name_save, why_save) if name_save else None,
+                "restore_model": name_restore or None,
+                "choose_model": (name_choose, why_choose) if name_choose else None}
+
+    def add_note(self, note: str):
+        """What the program tells R&R with the next reply."""
+        self.l_note.append(note)
+
+    def add_model(self, name: str, why: str, text: str, fit: str):
+        """A model saved by R&R: its rcif text (brought back by name in this
+        session), its row in the part of the models and a line of the log."""
+        self.d_model_text[name] = text
+        saved_after = f"{RR_LABEL} {self.session}.{self.n_answered}"
+        self.models = add_model_row(self.models, name, saved_after, fit, why)
+        self.add_log_line(f"- {time.strftime('%Y-%m-%d %H:%M')} · {saved_after}: model \"{name}\" saved"
+                          + (f" (chi_sq/n: {fit})" if fit else ""))
+
+    def take_model_text(self, name: str) -> str:
+        """The rcif text of a model saved in this session; "" for another."""
+        return self.d_model_text.get(name, "")
+
+    def add_restored(self, name: str):
+        self.add_log_line(f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_answered}: "
+                          f"model \"{name}\" brought back")
+
+    def add_choice(self, name: str, why: str, fit: str, flag_restored: bool):
+        """The model R&R chose with its motivation, below the table of the
+        models, and whether the file has it now."""
+        s_fit = f" chi_sq/n: {fit}." if fit else ""
+        s_file = "" if flag_restored else " (not brought back: not saved in this session)"
+        self.models = add_model_choice(
+            self.models, f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}: chosen "
+                         f"**{name}**{s_file}: {why or 'no motivation given'}.{s_fit}")
+        self.add_log_line(f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_answered}: "
+                          f"model \"{name}\" chosen")
 
     def take_plan(self, plan):
         """The whole new plan of R&R (key "plan": a text or a list of the

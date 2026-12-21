@@ -33,6 +33,7 @@ from cryspy_editor.widgets.assistant_commands import (
 from cryspy_editor.widgets.assistant_report import (
     REPORT_NAME,
     RR_LABEL,
+    form_fit_line,
     form_state_markdown,
     set_report_text,
     take_report_text,
@@ -44,7 +45,12 @@ from cryspy_editor.widgets.assistant_complaints import (
     is_book_full,
     set_complaints_book_on,
 )
-from cryspy_editor.widgets.assistant_rock_and_roll import MODE_NAME, RockAndRoll, form_assistant_guide
+from cryspy_editor.widgets.assistant_rock_and_roll import (
+    MODE_NAME,
+    RR_MODEL_FAILED,
+    RockAndRoll,
+    form_assistant_guide,
+)
 from cryspy_editor.widgets.assistant_tools import set_progress, suggest_requests
 from cryspy_editor.widgets.assistant_models import (
     D_DEFAULT_URL,
@@ -658,14 +664,19 @@ class AssistantWindow(QtWidgets.QWidget):
     signal_report_changed = pyqtSignal(bool)
     signal_book_full = pyqtSignal()  # the book of complaints is full: told once (AssistantController)
 
-    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None):
+    def __init__(self, take_cryspy_object=None, parent=None, undo=None, peek_cryspy_object=None,
+                 keep_model=None, restore_model=None):
         super().__init__(parent, QtCore.Qt.Window)
         # undo() -> bool: the object goes back to the state before the last
         # change of the assistant; peek_cryspy_object() -> the object, without
         # keeping its state in History (for the proposed requests and the
-        # report of Rock and Roll)
+        # report of Rock and Roll); keep_model(name) -> rcif text: the model
+        # R&R saves is kept in History; restore_model(name, text) -> bool: a
+        # model R&R saved replaces the object
         self.undo = undo
         self.peek_cryspy_object = peek_cryspy_object
+        self.keep_model = keep_model
+        self.restore_model = restore_model
         # buttons in the chat are links "act:<token>:<number>"; only those of
         # the last reply work (the token changes with every reply)
         self.link_token = 0
@@ -1096,7 +1107,9 @@ class AssistantWindow(QtWidgets.QWidget):
 
     def on_rock_and_roll_turn(self, turn: dict):
         """The request of R&R is sent to the assistant as a request of the
-        person, under 'R&R:'; or Rock and Roll ends."""
+        person, under 'R&R:'; or Rock and Roll ends. The models R&R saves,
+        brings back or chooses are handled first."""
+        self.apply_rock_and_roll_models(turn)
         self.write_report(self.rock_and_roll.report_text())
         if self.flag_rr_stop:
             self.finish_rock_and_roll(RR_STOPPED)
@@ -1105,6 +1118,39 @@ class AssistantWindow(QtWidgets.QWidget):
         else:
             self.append_history(RR_LABEL, turn["request"])
             self._after_thread(lambda: self._start_request(turn["request"]))
+
+    def apply_rock_and_roll_models(self, turn: dict):
+        """Save the model of the file (in History, with chi_sq/n of every
+        experiment by the program), bring a saved one back, record the
+        chosen one: in this order, in the thread of the window. The report
+        is not brought back with a model: R&R writes it again after."""
+        rock_and_roll = self.rock_and_roll
+        cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+        if turn.get("save_model") and cryspy_object is not None:
+            name, why = turn["save_model"]
+            try:
+                text = self.keep_model(name) if self.keep_model is not None else cryspy_object.to_cif()
+            except Exception as error:  # noqa: BLE001 - R&R is told and goes on
+                rock_and_roll.add_note(RR_MODEL_FAILED.format(name=name, action="saved", reason=error))
+            else:
+                rock_and_roll.add_model(name, why, text, form_fit_line(cryspy_object))
+        name_restore = turn.get("restore_model")
+        name_choose, why_choose = turn.get("choose_model") or ("", "")
+        flag_chosen_restored = False
+        for name in (name_restore, name_choose):
+            text = rock_and_roll.take_model_text(name) if name else ""
+            if not text:
+                continue
+            if self.restore_model is not None and self.restore_model(name, text):
+                rock_and_roll.add_restored(name)
+                flag_chosen_restored = name == name_choose  # the main window shows the object
+            else:
+                rock_and_roll.add_note(RR_MODEL_FAILED.format(name=name, action="brought back",
+                                                              reason="the program cannot change the object now"))
+        if name_choose:
+            cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
+            fit = form_fit_line(cryspy_object) if flag_chosen_restored and cryspy_object is not None else ""
+            rock_and_roll.add_choice(name_choose, why_choose, fit, flag_chosen_restored)
 
     def on_rock_and_roll_error(self, msg: str):
         self.append_history("Error", msg)
@@ -1301,7 +1347,9 @@ class AssistantController(QObject):
         self.window = AssistantWindow(
             take_cryspy_object=take_cryspy_object, parent=main_window,
             undo=getattr(main_window, "undo_assistant_change", None),
-            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None))
+            peek_cryspy_object=lambda: getattr(main_window, "rcif_object", None),
+            keep_model=getattr(main_window, "keep_rr_model", None),
+            restore_model=getattr(main_window, "restore_rr_model", None))
         self.window.signal_object_changed.connect(on_object_changed)
         self.window.signal_model_loaded.connect(self.on_model_loaded)
         # not in the middle of the reply that filled it: after it is shown

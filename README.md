@@ -224,11 +224,25 @@ The report of Rock and Roll is the item `_report_md` of the rcif file
 (Markdown; select `report_md` in the tree and open its **View** tab). It is the
 memory of R&R between its requests and sessions; the assistant never reads it.
 R&R writes and rewrites its analysis there (results with their numbers,
-interpretation, uncertainties, next steps). The program adds three parts:
-"Book of complaints and suggestions" (see below), "Figures of R&R", the
-figures of CrysPy at the end of the last session that calculated (images
-inside the file), and "Log of R&R", one line per request with the actions the
-assistant really did. A report found in the file is read
+interpretation, uncertainties, next steps), and its plan, "Plan of R&R": the
+steps of the analysis as a checklist, marked as they are done and rewritten
+when the results change the steps to come; it is given back to R&R at every
+request, so that no step is forgotten. When the data allow several models (a
+susceptibility tensor, a g-tensor or crystal field parameters for the
+polarized signal of a paramagnet; two magnetic structures), R&R saves each
+model by its name, can bring a saved one back to try the next model from the
+same start, and at the end chooses one with its motivation: the models are
+kept in the History menu (apart from the states before the requests, the last
+ten models), and the part "Models tried by R&R" lists them with chi_sq/n of
+every experiment calculated by the program and the choice. A model can be
+brought back only in the session that saved it. The program adds four more
+parts: "State of the model" at the end of the session, "Book of complaints and
+suggestions" (see below), "Figures of R&R", the figures of CrysPy at the end
+of the last session that calculated (images inside the file), and "Log of
+R&R", one line per request with the actions the assistant really did. When R&R
+does not know a value the assistant asks (a resolution measured on a standard,
+the size of the crystal), it answers "not known" and the work goes on, it
+does not cancel it. A report found in the file is read
 first and continued in its language. The report is saved with the file when
 you save it. It needs a CrysPy with the item `_report_md` (`ReportMd`).
 
