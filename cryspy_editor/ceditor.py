@@ -1322,22 +1322,45 @@ class CMainWindow(QMainWindow):
     def restore_history(self, entry):
         """Go back to a kept state; the current one is kept too, so that
         going back can itself be undone."""
+        self.restore_text(entry.text, f"going back to {entry.title().split()[0]}",
+                          f"The object is as it was {entry.title()}.")
+
+    def restore_text(self, text: str, label: str, message: str) -> bool:
+        """The object of the rcif text replaces the current one, kept in
+        History before the change `label`; False when a procedure runs or
+        the text is not read."""
         if self.cthread.isRunning():
-            return
+            return False
         try:
-            rcif_object = str_to_globaln(entry.text)
+            rcif_object = str_to_globaln(text)
         except Exception as e:
             self.show_error("The state is not restored", e)
-            return
+            return False
         self.apply_cif_edits()
-        self.remember(f"going back to {entry.title().split()[0]}")
+        self.remember(label)
         self.rcif_object = rcif_object
         self.w_item_tabs.item_way_in_w_item_tabs = None
         self.renew_w_object_panel()
-        self.text_edit.setText(
-            f"The object is as it was {entry.title()}.\n"
-            "Save the file to keep it.")
+        self.text_edit.setText(f"{message}\nSave the file to keep it.")
         self.print_object_info()
+        return True
+
+    def keep_rr_model(self, name: str) -> str:
+        """Rock and Roll of the AI assistant saves the model of the file to
+        compare it with others: it is kept in History by its name, apart
+        from the states before changes; its rcif text ("" without object)."""
+        rcif_object = getattr(self, "rcif_object", None)
+        if rcif_object is None:
+            return ""
+        text = rcif_object.to_cif()
+        self.history.push_model(f"model '{name}' of R&R", text)
+        return text
+
+    def restore_rr_model(self, name: str, text: str) -> bool:
+        """Rock and Roll brings back a model it saved (keep_rr_model); the
+        current state is kept in History."""
+        return self.restore_text(text, f"going back to the model '{name}' of R&R",
+                                 f"The object is the model '{name}' saved by R&R.")
 
     def undo_assistant_change(self) -> bool:
         """Go back to the state before the last request to the AI assistant
