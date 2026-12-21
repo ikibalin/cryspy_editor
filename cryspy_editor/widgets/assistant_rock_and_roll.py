@@ -153,10 +153,18 @@ RR_QUESTION = ("The AI Assistant asks you this question in the middle of its wor
                "before is answered again. A question with a proposal of CrysPy (\"Am I right that ... is X?\": "
                "a value found from the data or the knowledge base, as k from the satellites or the magnetic "
                "atoms of the magnetic element) is answered \"yes\" unless the replies show another value. "
-               "A value nobody proposed that you cannot know (the size of the crystal, a condition of the "
-               "experiment) is never guessed: answer \"cancel\".")
+               "A value or a fact the replies do not give and you cannot know (the size of the crystal, a "
+               "condition of the experiment, a resolution measured on a standard) is never guessed: say so "
+               "in the answer, \"not known\" or \"not sure\", or pick the possible answer that says it "
+               "(\"No\" to \"Is ... known?\"), so that the assistant goes on without it. Never answer "
+               "\"cancel\": it stops the work on your request, it does not tell that a value is not known.")
 RR_ANSWER_ONLY = ("A command (@...) is not an answer to the question of the assistant: it is still working on "
-                  "your request. Answer the question itself in \"request\" (or \"cancel\" to stop that work).")
+                  "your request. Answer the question itself in \"request\" (\"not known\" when you do not "
+                  "know the answer).")
+RR_NO_CANCEL = ("\"cancel\" stops the work on your request: it is not an answer to the question of the "
+                "assistant. Answer the question itself: the value, one of the possible answers, or \"not "
+                "known\" / \"not sure\" (or the possible answer that says it) when the replies do not give it.")
+ANSWERS_CANCEL = ("cancel", "stop", "отмена")  # answers of R&R to a question that stop the work (once refused)
 RR_REPEATED = ("You sent this request before in this session and the reply is above: do not send it "
                "again. Use what the replies gave, ask for something else (another action, another "
                "experiment) or stop.")
@@ -167,6 +175,12 @@ RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
 RR_NO_FORMAT = ("Your answer is not one JSON object with \"request\" or \"stop\": it may have been cut. Answer "
                 "again in the format, with a short \"analysis\" and \"report_add\" (\"\" when nothing is new).")
 RR_LIMIT = f"The limit of {{n}} requests of {RR_LABEL} in one session is reached."
+
+
+def is_cancel(answer: str) -> bool:
+    """An answer to a question of the assistant that stops its work
+    ("cancel", "Cancel."), not one that says a value is not known."""
+    return " ".join(answer.lower().split()).strip(" .!\"'") in ANSWERS_CANCEL
 
 
 def take_json_object(text: str) -> Optional[dict]:
@@ -306,6 +320,9 @@ class RockAndRoll:
             d_turn = take_json_object(self.chat(messages)) or {}
         elif self.flag_question and str(d_turn.get("request") or "").strip().startswith("@"):  # once
             messages.append({"role": "user", "content": RR_ANSWER_ONLY})
+            d_turn = take_json_object(self.chat(messages)) or {}
+        elif self.flag_question and is_cancel(str(d_turn.get("request") or "")):  # once
+            messages.append({"role": "user", "content": RR_NO_CANCEL})
             d_turn = take_json_object(self.chat(messages)) or {}
         elif not self.flag_question and self.is_repeated(str(d_turn.get("request") or "")):  # once
             messages.append({"role": "user", "content": RR_REPEATED})

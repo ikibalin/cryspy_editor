@@ -23,6 +23,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_LIMIT,
     RR_LONG_MEMORY,
     RR_NO_FORMAT,
+    RR_NO_CANCEL,
     RR_NO_REQUEST,
     RR_NO_STOP_AT_START,
     RR_ANSWER_ONLY,
@@ -30,6 +31,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_REPEATED,
     RockAndRoll,
     form_assistant_guide,
+    is_cancel,
 )
 
 from test_assistant import RCIF, make_assistant, make_model, reply
@@ -171,6 +173,25 @@ def test_a_command_is_not_an_answer_to_a_question():
     assert 'your request "@magnetic_structure_k"' in model.llm.l_messages[3][1]["content"]
     assert rock_and_roll.next_turn({"text": "Done."})["request"] == "Calculate the model."
     assert rock_and_roll.task == "Calculate the model."
+
+
+def test_a_value_not_known_is_answered_not_known_never_cancel():
+    """In a real run R&R answered "cancel" to "Is the instrument resolution
+    known from a standard? (Yes, No)" of a profile matching, and the
+    refinement of U, V, W was stopped: an unknown value is answered "No" or
+    "not known" and the work goes on; "cancel" is refused once."""
+    assert RR_QUESTION.count('"cancel"') == 1 and 'Never answer "cancel"' in RR_QUESTION
+    assert "not known" in RR_QUESTION and "not sure" in RR_QUESTION
+    assert is_cancel("Cancel.") and is_cancel(" cancel ") and not is_cancel("not known")
+    model = make_model([turn("Run the profile matching."), turn("cancel"), turn("No")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    question = {"text": "Q1: Is the instrument resolution known from a standard?", "question": True,
+                "answer_options": ["Yes", "No"]}
+    d_turn = rock_and_roll.next_turn(question)
+    assert d_turn["request"] == "No"
+    assert RR_NO_CANCEL in model.llm.l_messages[2][-1]["content"]
+    assert rock_and_roll.task == "Run the profile matching."
 
 
 def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
