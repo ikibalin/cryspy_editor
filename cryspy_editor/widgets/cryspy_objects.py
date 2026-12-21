@@ -10,6 +10,16 @@ from cryspy import L_FUNCTION_ADD
 
 
 
+def split_menu_path(menu_path: str) -> list:
+    """Parts of a menu given as a path: "File > Import > FullProf" ->
+    ["File", "Import", "FullProf"] (cryspy.split_menu_path)."""
+    try:
+        from cryspy import split_menu_path as split_cryspy
+    except ImportError:  # CrysPy before menu paths; remove after its release
+        return [part.strip() for part in menu_path.split(">") if part.strip() != ""]
+    return split_cryspy(menu_path)
+
+
 def cryspy_procedures_to_dictionary(l_func_external: list):
     d_procedures = {}
     l_func = [func for func in L_FUNCTION+L_FUNCTION_ADD if check_function_for_procedure(func)]

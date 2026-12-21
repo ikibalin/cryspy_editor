@@ -57,6 +57,7 @@ from cryspy_editor.widgets.cryspy_objects import (
     check_function_for_procedure,
     get_plot_functions_for_data_loop_item,
     check_function_reserved_for_cryspy_editor,
+    split_menu_path,
 )
 from cryspy_editor.widgets.ui_assistant import AssistantController
 
@@ -483,6 +484,9 @@ class CMainWindow(QMainWindow):
 
         # Menu file
         menu_file = self.menu_bar.addMenu("File")
+        self.menu_file = menu_file
+        # menus of procedures by path ("File > Import"): take_menu_of_path
+        self.d_menu_path = {}
 
         open_action = QAction(
             QtGui.QIcon(os.path.join(dir_prog_icon, "open.png")), "&Open", self
@@ -526,6 +530,7 @@ class CMainWindow(QMainWindow):
         exit_button.setStatusTip("Exit application")
         exit_button.triggered.connect(self.close)
         menu_file.addAction(exit_button)
+        self.action_exit = exit_button
 
         open_folder = QAction(
             QIcon(os.path.join(dir_prog_icon, "open_folder.png")),
@@ -777,13 +782,19 @@ class CMainWindow(QMainWindow):
         d_procedures = cryspy_procedures_to_dictionary(l_func_external)
 
         for key, functions in sorted(d_procedures.items()):
-            menu_cryspy = self.menu_bar.addMenu(key)
-            menu_cryspy.setToolTipsVisible(True)
+            # "Menu: File > Import > FullProf": the action FullProf in File > Import
+            l_part = split_menu_path(key)
+            title_action = None
+            if len(l_part) > 1 and len(functions) == 1:
+                title_action, l_part = l_part[-1], l_part[:-1]
+            menu_cryspy = self.take_menu_of_path(l_part)
             for func in functions:
                 d_procedure = take_description(func)
                 if d_procedure is not None:  # title and tooltip from the docstring
                     func_name = d_procedure["title"]
-                    if func_name.lower().startswith(key.lower() + " "):
+                    if title_action is not None:
+                        func_name = title_action
+                    elif func_name.lower().startswith(key.lower() + " "):
                         func_name = func_name[len(key) + 1:]
                     if is_autorun(d_procedure):
                         func_name += " (autorun)"
@@ -818,6 +829,25 @@ class CMainWindow(QMainWindow):
                     lambda checked=False, func=func:
                     self.press_procedure(func))
                 menu_cryspy.addAction(f_action)
+
+    def take_menu_of_path(self, l_part: list):
+        """The menu of the menu bar at the path ["File", "Import"], made when
+        it is missing; the submenus of File go before Exit."""
+        key = tuple(l_part)
+        if key in self.d_menu_path:
+            return self.d_menu_path[key]
+        if len(l_part) == 1:
+            menu = self.menu_file if l_part[0] == "File" else self.menu_bar.addMenu(l_part[0])
+        else:
+            parent = self.take_menu_of_path(l_part[:-1])
+            if parent is self.menu_file:
+                menu = QtWidgets.QMenu(l_part[-1], parent)
+                parent.insertMenu(self.action_exit, menu)
+            else:
+                menu = parent.addMenu(l_part[-1])
+        menu.setToolTipsVisible(True)
+        self.d_menu_path[key] = menu
+        return menu
 
     # procedures which is sended to  local classes to have connection with whole object
     def press_procedure(self, procedure):

@@ -37,3 +37,24 @@ def test_sender_is_the_object_panel(qapp, editor_window, monkeypatch):
     action = procedure_actions(editor_window)[0]
     action.trigger()
     assert l_run == [action.object]
+
+
+def take_menu_titled(menu, title):
+    for action in menu.actions():
+        if action.menu() is not None and action.menu().title() == title:
+            return action.menu()
+    return None
+
+
+def test_file_conversions_are_in_file_import_and_export(qapp, editor_window):
+    """"Menu: File > Import > FullProf" puts the action FullProf into the
+    submenu Import of File, before Exit."""
+    l_title = [action.text() for action in editor_window.menu_file.actions()]
+    assert "Import" in l_title and "Export" in l_title
+    assert l_title.index("Import") < l_title.index("Exit")
+    menu_import = take_menu_titled(editor_window.menu_file, "Import")
+    d_action = {action.text(): action.object for action in menu_import.actions() if hasattr(action, "object")}
+    assert d_action["FullProf"].__name__ == "add_fullprof_files"
+    menu_export = take_menu_titled(editor_window.menu_file, "Export")
+    assert "FullProf" in [action.text() for action in menu_export.actions()]
+    assert not any(action.text() == "File > Import > FullProf" for action in editor_window.menu_bar.actions())
