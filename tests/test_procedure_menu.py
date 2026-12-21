@@ -51,7 +51,7 @@ def test_file_conversions_are_in_file_import_and_export(qapp, editor_window):
     submenu Import of File, before Exit."""
     l_title = [action.text() for action in editor_window.menu_file.actions()]
     assert "Import" in l_title and "Export" in l_title
-    assert l_title.index("Import") < l_title.index("Exit")
+    assert l_title.index("Import") < l_title.index("Export") < l_title.index("Exit")
     menu_import = take_menu_titled(editor_window.menu_file, "Import")
     d_action = {action.text(): action.object for action in menu_import.actions() if hasattr(action, "object")}
     assert d_action["FullProf"].__name__ == "add_fullprof_files"

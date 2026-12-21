@@ -84,6 +84,14 @@ STOP_SHORTCUT_TEXT = "Cmd+. or Esc" if sys.platform == "darwin" else "Ctrl+. or 
 
 # label of the states kept before the requests to the AI assistant (History)
 ASSISTANT_LABEL = "AI assistant request"
+D_MENU_PART_ORDER = {"import": 0, "export": 2}  # File > Import before File > Export, other parts between
+
+
+def form_menu_sort_key(menu_path: str) -> list:
+    """The order of the menus of procedures: by name, Import before Export
+    at the same level."""
+    return [(D_MENU_PART_ORDER.get(part.strip().lower(), 1), part.strip().lower())
+            for part in split_menu_path(menu_path)]
 
 # files opened by dropping them on the main window
 DROP_EXTENSIONS = (".rcif", ".cif")
@@ -781,7 +789,7 @@ class CMainWindow(QMainWindow):
 
         d_procedures = cryspy_procedures_to_dictionary(l_func_external)
 
-        for key, functions in sorted(d_procedures.items()):
+        for key, functions in sorted(d_procedures.items(), key=lambda item: form_menu_sort_key(item[0])):
             # "Menu: File > Import > FullProf": the action FullProf in File > Import
             l_part = split_menu_path(key)
             title_action = None
