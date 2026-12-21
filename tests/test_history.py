@@ -50,6 +50,9 @@ def test_main_window_keeps_and_brings_back_models_of_rock_and_roll(qapp, monkeyp
         assert window.restore_rr_model("chi", text)
         assert "_cell_length_a 8.453" in window.rcif_object.to_cif()
         assert "_cell_length_a 9.0" in window.history.entries[-1].text  # going back can be undone
+        entry_model = next(entry for entry in window.history.entries if entry.flag_model)
+        window.restore_history(entry_model)
+        assert "The object is the model 'chi' of R&R, kept at" in window.text_edit.toPlainText()
     finally:
         window.close()
 

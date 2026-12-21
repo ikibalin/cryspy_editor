@@ -1322,8 +1322,10 @@ class CMainWindow(QMainWindow):
     def restore_history(self, entry):
         """Go back to a kept state; the current one is kept too, so that
         going back can itself be undone."""
-        self.restore_text(entry.text, f"going back to {entry.title().split()[0]}",
-                          f"The object is as it was {entry.title()}.")
+        s_time = entry.title().split()[0]
+        message = (f"The object is the {entry.label}, kept at {s_time}." if entry.flag_model
+                   else f"The object is as it was {entry.title()}.")
+        self.restore_text(entry.text, f"going back to {s_time}", message)
 
     def restore_text(self, text: str, label: str, message: str) -> bool:
         """The object of the rcif text replaces the current one, kept in
@@ -1350,7 +1352,7 @@ class CMainWindow(QMainWindow):
         compare it with others: it is kept in History by its name, apart
         from the states before changes; its rcif text ("" without object)."""
         rcif_object = getattr(self, "rcif_object", None)
-        if rcif_object is None:
+        if rcif_object is None or self.cthread.isRunning():  # not while a procedure changes it
             return ""
         text = rcif_object.to_cif()
         self.history.push_model(f"model '{name}' of R&R", text)

@@ -416,12 +416,17 @@ class RockAndRoll:
         name_save, why_save = take_name_why(d_turn.get("save_model"))
         name_restore = take_name_why(d_turn.get("restore_model"))[0]
         name_choose, why_choose = take_name_why(d_turn.get("choose_model"))
+        if name_restore and self.flag_question:  # the work of the assistant goes on with the object it has
+            self.add_note(RR_MODEL_FAILED.format(name=name_restore, action="brought back",
+                                                 reason="the assistant waits for your answer: bring it back after"))
+            name_restore = ""
         if name_restore and name_restore not in self.d_model_text:
             self.add_note(RR_NO_MODEL.format(name=name_restore, names=", ".join(self.d_model_text) or "none"))
             name_restore = ""
         return {"save_model": (name_save, why_save) if name_save else None,
                 "restore_model": name_restore or None,
-                "choose_model": (name_choose, why_choose) if name_choose else None}
+                "choose_model": (name_choose, why_choose) if name_choose else None,
+                "flag_restore_chosen": not self.flag_question}
 
     def add_note(self, note: str):
         """What the program tells R&R with the next reply."""
@@ -444,11 +449,11 @@ class RockAndRoll:
         self.add_log_line(f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}.{self.n_answered}: "
                           f"model \"{name}\" brought back")
 
-    def add_choice(self, name: str, why: str, fit: str, flag_restored: bool):
+    def add_choice(self, name: str, why: str, fit: str, flag_restored: bool, reason: str = ""):
         """The model R&R chose with its motivation, below the table of the
-        models, and whether the file has it now."""
+        models, and whether the file has it now (reason: why not)."""
         s_fit = f" chi_sq/n: {fit}." if fit else ""
-        s_file = "" if flag_restored else " (not brought back: not saved in this session)"
+        s_file = "" if flag_restored else f" (not brought back: {reason or 'not saved in this session'})"
         self.models = add_model_choice(
             self.models, f"- {time.strftime('%Y-%m-%d %H:%M')} · {RR_LABEL} {self.session}: chosen "
                          f"**{name}**{s_file}: {why or 'no motivation given'}.{s_fit}")

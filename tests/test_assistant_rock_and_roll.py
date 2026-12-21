@@ -66,7 +66,8 @@ def test_first_request_and_the_report_as_memory():
     rock_and_roll = RockAndRoll(model, remark="look at the background too")
     d_turn = rock_and_roll.next_turn(None)
     assert d_turn == {"request": "What does the file hold?", "stop": None, "analysis": "The reply is read.",
-                      "save_model": None, "restore_model": None, "choose_model": None}
+                      "save_model": None, "restore_model": None, "choose_model": None,
+                      "flag_restore_chosen": True}
     assert rock_and_roll.analysis == "# Analysis report\n\nStarted."
     messages = model.llm.l_messages[0]
     assert "You are R&R" in messages[0]["content"] and "in English" in messages[0]["content"]
@@ -420,6 +421,24 @@ def test_figures_of_the_calculated_object_stay_in_the_saved_file(chat, tmp_path)
     obj_2 = cryspy.load_file(str(f_name))
     assert take_report_text(obj_2) == report
     assert "src='data:image/png;base64," in obj_2["report_md"].report_html()
+
+
+def test_no_model_is_brought_back_while_the_assistant_waits_for_an_answer():
+    """A pending question of the assistant belongs to the object it works
+    on: R&R is told that the model is not brought back, and a choice made
+    then is recorded without bringing the model back."""
+    model = make_model([turn("Run the recipe."),
+                        turn("not known", save_model="chi", restore_model="chi"),
+                        turn(stop="Done.", choose_model={"name": "chi", "why": "better"})])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    question = {"text": "Q1: Is the resolution known?", "question": True}
+    d_turn = rock_and_roll.next_turn(question)
+    assert d_turn["save_model"] == ("chi", "") and d_turn["restore_model"] is None
+    rock_and_roll.add_model("chi", "", "data_chi", "")
+    d_turn = rock_and_roll.next_turn(question)
+    assert "the assistant waits for your answer" in model.llm.l_messages[2][1]["content"]
+    assert d_turn["choose_model"] == ("chi", "better") and d_turn["flag_restore_chosen"] is False
 
 
 def test_rock_and_roll_brings_back_the_model_it_chose(qapp, monkeypatch):

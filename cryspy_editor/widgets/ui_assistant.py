@@ -1131,13 +1131,19 @@ class AssistantWindow(QtWidgets.QWidget):
             try:
                 text = self.keep_model(name) if self.keep_model is not None else cryspy_object.to_cif()
             except Exception as error:  # noqa: BLE001 - R&R is told and goes on
-                rock_and_roll.add_note(RR_MODEL_FAILED.format(name=name, action="saved", reason=error))
+                text, reason = "", str(error)
             else:
+                reason = "a procedure changes the object now"
+            if text:
                 rock_and_roll.add_model(name, why, text, form_fit_line(cryspy_object))
+            else:
+                rock_and_roll.add_note(RR_MODEL_FAILED.format(name=name, action="saved", reason=reason))
         name_restore = turn.get("restore_model")
         name_choose, why_choose = turn.get("choose_model") or ("", "")
-        flag_chosen_restored = False
-        for name in (name_restore, name_choose):
+        flag_chosen_restored, reason = False, ""
+        if name_choose and not turn.get("flag_restore_chosen", True):
+            reason = "the assistant waited for an answer"
+        for name in (name_restore, "" if reason else name_choose):
             text = rock_and_roll.take_model_text(name) if name else ""
             if not text:
                 continue
@@ -1145,12 +1151,12 @@ class AssistantWindow(QtWidgets.QWidget):
                 rock_and_roll.add_restored(name)
                 flag_chosen_restored = name == name_choose  # the main window shows the object
             else:
-                rock_and_roll.add_note(RR_MODEL_FAILED.format(name=name, action="brought back",
-                                                              reason="the program cannot change the object now"))
+                reason = "the program could not change the object (a procedure runs)"
+                rock_and_roll.add_note(RR_MODEL_FAILED.format(name=name, action="brought back", reason=reason))
         if name_choose:
             cryspy_object = self.peek_cryspy_object() if self.peek_cryspy_object is not None else None
             fit = form_fit_line(cryspy_object) if flag_chosen_restored and cryspy_object is not None else ""
-            rock_and_roll.add_choice(name_choose, why_choose, fit, flag_chosen_restored)
+            rock_and_roll.add_choice(name_choose, why_choose, fit, flag_chosen_restored, reason)
 
     def on_rock_and_roll_error(self, msg: str):
         self.append_history("Error", msg)
