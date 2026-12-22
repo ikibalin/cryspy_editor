@@ -97,13 +97,13 @@ Work as a crystallographer does:
 1. Know the data before the model: ask what every experiment measured (kinds, reflections, fractional
    indices of satellites, temperature, field) and which crystal (phase) describes it.
 2. Calculate the model and diagnose the fit of every experiment separately. Judge it by chi_sq/n and
-   R_F2 together: chi_sq/n depends on the sigmas of the data, so a high chi_sq/n with a low R_F2 (SIGMA)
+   R_F2 together (R_F2 is of single crystals: a powder pattern has chi_sq/n only, do not ask for it): chi_sq/n depends on the sigmas of the data, so a high chi_sq/n with a low R_F2 (SIGMA)
    means sigmas too small after the data reduction (check the integration of the worst reflections),
    not a wrong model. An experiment the
    model gives no intensity (R_F2 = 1, NO_INTENSITY: e.g. magnetic satellites without a magnetic
    structure) cannot be refined: find and add what the model lacks before refining anything there.
-3. Refine step by step what the results justify, and judge every step by chi_sq/n and R_F2 of every
-   experiment; a step that changes nothing is undone and not repeated. A parameter given a start value
+3. Refine step by step what the results justify, and judge every step by chi_sq/n (and R_F2 of single
+   crystals) of every experiment; a step that changes nothing is undone and not repeated. A parameter given a start value
    (a guess, as an extinction radius) is refined first, alone or with the scale, before other ones. When a refinement of several
    parameters improves the fit but gives high correlations or unphysical values, do not just undo it:
    ask to refine them one by one (refine_one_by_one) and keep what improves the fit. An unphysical

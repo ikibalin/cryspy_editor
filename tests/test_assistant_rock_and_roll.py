@@ -611,3 +611,10 @@ def test_rock_and_roll_in_real_threads(qapp):
     finally:
         window.shutdown()
         window.deleteLater()
+
+
+def test_rock_and_roll_does_not_ask_r_f2_of_a_powder():
+    """R&R asked the assistant again and again for R_F2 of a powder pattern,
+    which has chi_sq/n only."""
+    from cryspy_editor.widgets.assistant_rock_and_roll import RR_PROMPT
+    assert "a powder pattern has chi_sq/n only" in RR_PROMPT
