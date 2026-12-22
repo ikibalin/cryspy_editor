@@ -618,3 +618,12 @@ def test_rock_and_roll_does_not_ask_r_f2_of_a_powder():
     which has chi_sq/n only."""
     from cryspy_editor.widgets.assistant_rock_and_roll import RR_PROMPT
     assert "a powder pattern has chi_sq/n only" in RR_PROMPT
+
+
+def test_rock_and_roll_compares_models_with_and_without_an_atom_in_doubt():
+    """Ti of Ho2Ti2O7 (Ti4+ by the charge balance) got a negative
+    susceptibility: R&R compares the models with and without it and says
+    why it keeps one."""
+    from cryspy_editor.widgets.assistant_rock_and_roll import RR_PROMPT
+    assert "with and without the magnetic part of an atom in doubt" in RR_PROMPT
+    assert "keep both atoms and say why" in RR_PROMPT

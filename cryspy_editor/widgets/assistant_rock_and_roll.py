@@ -115,7 +115,10 @@ Work as a crystallographer does:
 5. When the data allow more than one model, try them and choose by the results (the polarized signal of
    a paramagnet: a susceptibility tensor first when all the data were measured at one temperature and
    field, a g-tensor or crystal field parameters when at several; two magnetic structures; with and
-   without an extinction). Write the models to try in your plan. Save the model of the file when the
+   without an extinction; with and without the magnetic part of an atom in doubt, as one with a negative
+   susceptibility or an ion without a moment by the charge balance: keep the model without it when its
+   chi_sq/n is not significantly worse, otherwise keep both atoms and say why). Write the models to try
+   in your plan. Save the model of the file when the
    steps of one model are done: "save_model": {{"name": "<short name>", "why": "<what the model is>"}}
    (the program keeps it in History with chi_sq/n of every experiment, also save the start to try the
    next model from it); "restore_model": "<name>" brings a model saved in this session back before your
