@@ -11,10 +11,14 @@ import pytest
 from cryspy_editor.widgets.assistant_report import (
     FIGURES_HEADING,
     LOG_HEADING,
+    MODELS_HEADING,
+    PLAN_HEADING,
     STATE_HEADING,
     form_report,
     set_report_text,
     split_report,
+    take_report_models,
+    take_report_plan,
     take_report_state,
     take_report_text,
 )
@@ -23,6 +27,8 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_LIMIT,
     RR_LONG_MEMORY,
     RR_NO_FORMAT,
+    RR_NO_PLAN,
+    RR_NO_CANCEL,
     RR_NO_REQUEST,
     RR_NO_STOP_AT_START,
     RR_ANSWER_ONLY,
@@ -30,6 +36,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_REPEATED,
     RockAndRoll,
     form_assistant_guide,
+    is_cancel,
 )
 
 from test_assistant import RCIF, make_assistant, make_model, reply
@@ -38,9 +45,9 @@ from test_assistant import RCIF, make_assistant, make_model, reply
 F_POWDER = os.path.join(os.path.dirname(__file__), "..", "examples", "Fe3O4_5T_powder_1d", "main.rcif")
 
 
-def turn(request="", report_add="", report="", stop="", analysis="The reply is read."):
-    """Reply of the model as R&R."""
-    d_turn = {"analysis": analysis, "report_add": report_add, "request": request}
+def turn(request="", report_add="", report="", stop="", analysis="The reply is read.", **d_key):
+    """Reply of the model as R&R (other keys: plan, save_model, ...)."""
+    d_turn = {"analysis": analysis, "report_add": report_add, "request": request, **d_key}
     if report:
         d_turn["report"] = report
     if stop:
@@ -58,7 +65,9 @@ def test_first_request_and_the_report_as_memory():
     model = make_model([turn("What does the file hold?", report_add="# Analysis report\n\nStarted.")])
     rock_and_roll = RockAndRoll(model, remark="look at the background too")
     d_turn = rock_and_roll.next_turn(None)
-    assert d_turn == {"request": "What does the file hold?", "stop": None, "analysis": "The reply is read."}
+    assert d_turn == {"request": "What does the file hold?", "stop": None, "analysis": "The reply is read.",
+                      "save_model": None, "restore_model": None, "choose_model": None,
+                      "flag_restore_chosen": True}
     assert rock_and_roll.analysis == "# Analysis report\n\nStarted."
     messages = model.llm.l_messages[0]
     assert "You are R&R" in messages[0]["content"] and "in English" in messages[0]["content"]
@@ -133,6 +142,75 @@ def test_reply_of_the_assistant_is_analysed_and_logged():
     assert rock_and_roll.flag_calculated is True
 
 
+def test_plan_of_rock_and_roll_is_its_memory_in_the_report():
+    """R&R writes its plan with the first request, marks the steps done and
+    rewrites the steps to come; the plan is given back at every request,
+    is a part of the report and is kept for the next session."""
+    plan_1 = "- [ ] Learn the experiments\n- [ ] Profile matching"
+    plan_2 = "- [x] Learn the experiments (one powder, 5 T)\n- [ ] Define the background\n- [ ] Profile matching"
+    model = make_model([turn("What does the file hold?", plan=plan_1), turn("Define the background.", plan=plan_2),
+                        turn(stop="Done.")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    assert RR_NO_PLAN in model.llm.l_messages[0][1]["content"]
+    rock_and_roll.next_turn({"text": "One powder pattern at 5 T."})
+    assert f"Your plan:\n{plan_1}" in model.llm.l_messages[1][1]["content"]
+    rock_and_roll.next_turn({"text": "Done."})
+    assert f"Your plan:\n{plan_2}" in model.llm.l_messages[2][1]["content"]
+    text = rock_and_roll.report_text()
+    assert take_report_plan(text) == plan_2 and f"{PLAN_HEADING}\n\n{plan_2}" in text
+    assert split_report(text)[0] == ""  # not in the analysis
+    # the next session reads it; a list of steps or the part of a new report is a plan too
+    model = make_model([turn("Next.", plan=["- [x] a", "- [ ] b"]),
+                        turn("And next.", report=f"# New\n\n{PLAN_HEADING}\n\n- [x] a\n- [x] b")])
+    rock_and_roll = RockAndRoll(model, text)
+    rock_and_roll.next_turn(None)
+    assert f"Your plan:\n{plan_2}" in model.llm.l_messages[0][1]["content"]
+    assert rock_and_roll.plan == "- [x] a\n- [ ] b"
+    rock_and_roll.next_turn({"text": "Done."})
+    assert rock_and_roll.plan == "- [x] a\n- [x] b" and split_report(rock_and_roll.report_text())[0] == "# New"
+
+
+def test_models_saved_and_chosen_by_rock_and_roll():
+    """R&R saves models by name and chooses one with its motivation: the
+    window gets the actions; the report has the table of the models with
+    chi_sq/n by the program and the choice, kept for the next session; a
+    model not saved in this session is not brought back, and R&R is told."""
+    model = make_model([
+        turn("Refine the susceptibility.", plan="- [ ] chi\n- [ ] g-tensor"),
+        turn("Add a g-tensor.", save_model={"name": "chi", "why": "susceptibility tensor of Ho"},
+             restore_model="start"),
+        turn(stop="g-tensor is not better.", choose_model={"name": "chi", "why": "same chi_sq/n, fewer parameters"})])
+    rock_and_roll = RockAndRoll(model)
+    d_turn = rock_and_roll.next_turn(None)
+    assert d_turn["save_model"] is None and d_turn["restore_model"] is None and d_turn["choose_model"] is None
+    d_turn = rock_and_roll.next_turn({"text": "Refined."})
+    assert d_turn["save_model"] == ("chi", "susceptibility tensor of Ho") and d_turn["restore_model"] is None
+    rock_and_roll.add_model("chi", "susceptibility tensor of Ho", "data_chi", "pd_h 2.1 (model)")
+    assert rock_and_roll.take_model_text("chi") == "data_chi" and rock_and_roll.take_model_text("g") == ""
+    d_turn = rock_and_roll.next_turn({"text": "Added."})
+    prompt = model.llm.l_messages[2][1]["content"]
+    assert 'no model "start" was saved' in prompt and "can be brought back: chi." in prompt
+    assert "| chi | R&R 1.1 | pd_h 2.1 (model) | susceptibility tensor of Ho |" in prompt
+    assert d_turn["stop"] == "g-tensor is not better."
+    assert d_turn["choose_model"] == ("chi", "same chi_sq/n, fewer parameters")
+    rock_and_roll.add_choice("chi", "same chi_sq/n, fewer parameters", "pd_h 2.1 (model)", True)
+    text = rock_and_roll.report_text()
+    models = take_report_models(text)
+    assert models.split("\n")[:3] == ["| Model | Saved after | chi_sq/n (by the program) | Why |", "|---|---|---|---|",
+                                      "| chi | R&R 1.1 | pd_h 2.1 (model) | susceptibility tensor of Ho |"]
+    assert "chosen **chi**: same chi_sq/n, fewer parameters. chi_sq/n: pd_h 2.1 (model)." in models
+    assert text.index(PLAN_HEADING) < text.index(MODELS_HEADING) < text.index(LOG_HEADING)
+    assert 'R&R 1.1: model "chi" saved' in split_report(text)[2]
+    # the next session: the table stays, a new row goes into it, above the choices
+    rock_and_roll = RockAndRoll(make_model([]), text)
+    rock_and_roll.add_model("g", "g-tensor | anisotropic", "data_g", "")
+    models = take_report_models(rock_and_roll.report_text())
+    assert models.split("\n")[3] == "| g | R&R 2.0 | - | g-tensor / anisotropic |"
+    assert models.rstrip().endswith("chi_sq/n: pd_h 2.1 (model).")
+    assert rock_and_roll.session == 2
+
+
 def test_the_parts_of_the_program_stay_its_own():
     """R&R rewrites its analysis; the log, the figures and the state of the
     model it writes are not taken; it reads the state of the program."""
@@ -171,6 +249,25 @@ def test_a_command_is_not_an_answer_to_a_question():
     assert 'your request "@magnetic_structure_k"' in model.llm.l_messages[3][1]["content"]
     assert rock_and_roll.next_turn({"text": "Done."})["request"] == "Calculate the model."
     assert rock_and_roll.task == "Calculate the model."
+
+
+def test_a_value_not_known_is_answered_not_known_never_cancel():
+    """In a real run R&R answered "cancel" to "Is the instrument resolution
+    known from a standard? (Yes, No)" of a profile matching, and the
+    refinement of U, V, W was stopped: an unknown value is answered "No" or
+    "not known" and the work goes on; "cancel" is refused once."""
+    assert RR_QUESTION.count('"cancel"') == 1 and 'Never answer "cancel"' in RR_QUESTION
+    assert "not known" in RR_QUESTION and "not sure" in RR_QUESTION
+    assert is_cancel("Cancel.") and is_cancel(" cancel ") and not is_cancel("not known")
+    model = make_model([turn("Run the profile matching."), turn("cancel"), turn("No")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    question = {"text": "Q1: Is the instrument resolution known from a standard?", "question": True,
+                "answer_options": ["Yes", "No"]}
+    d_turn = rock_and_roll.next_turn(question)
+    assert d_turn["request"] == "No"
+    assert RR_NO_CANCEL in model.llm.l_messages[2][-1]["content"]
+    assert rock_and_roll.task == "Run the profile matching."
 
 
 def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
@@ -326,6 +423,64 @@ def test_figures_of_the_calculated_object_stay_in_the_saved_file(chat, tmp_path)
     assert "src='data:image/png;base64," in obj_2["report_md"].report_html()
 
 
+def test_no_model_is_brought_back_while_the_assistant_waits_for_an_answer():
+    """A pending question of the assistant belongs to the object it works
+    on: R&R is told that the model is not brought back, and a choice made
+    then is recorded without bringing the model back."""
+    model = make_model([turn("Run the recipe."),
+                        turn("not known", save_model="chi", restore_model="chi"),
+                        turn(stop="Done.", choose_model={"name": "chi", "why": "better"})])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    question = {"text": "Q1: Is the resolution known?", "question": True}
+    d_turn = rock_and_roll.next_turn(question)
+    assert d_turn["save_model"] == ("chi", "") and d_turn["restore_model"] is None
+    rock_and_roll.add_model("chi", "", "data_chi", "")
+    d_turn = rock_and_roll.next_turn(question)
+    assert "the assistant waits for your answer" in model.llm.l_messages[2][1]["content"]
+    assert d_turn["choose_model"] == ("chi", "better") and d_turn["flag_restore_chosen"] is False
+
+
+def test_rock_and_roll_brings_back_the_model_it_chose(qapp, monkeypatch):
+    """The window keeps the models R&R saves (in History of the main window)
+    and brings back the chosen one; the report of R&R stays the last one."""
+    from cryspy_editor.widgets.ui_assistant import AssistantWindow
+    d_file = {"obj": cryspy.str_to_globaln(RCIF)}
+    l_kept = []
+
+    def keep_model(name):
+        l_kept.append(name)
+        return d_file["obj"].to_cif()
+
+    def restore_model(name, text):
+        d_file["obj"] = cryspy.str_to_globaln(text)
+        return True
+
+    window = AssistantWindow(take_cryspy_object=lambda: d_file["obj"], peek_cryspy_object=lambda: d_file["obj"],
+                             keep_model=keep_model, restore_model=restore_model)
+    window.assistant = make_assistant([
+        turn("Set the cell length a to 5.5.", report_add="# Analysis"),
+        reply(("set_parameter", {"path": "cell.length_a", "value": 5.5}), answer="Set."),
+        turn("Set the cell length a to 6.", save_model={"name": "a 5.5", "why": "first model"}),
+        reply(("set_parameter", {"path": "cell.length_a", "value": 6.0}), answer="Set."),
+        turn(stop="Done.", choose_model={"name": "a 5.5", "why": "the better one"})])
+
+    def start_thread(worker, on_finished, on_error):
+        worker.finished.connect(on_finished)
+        worker.error.connect(on_error)
+        worker.run()
+    monkeypatch.setattr(window, "_start_thread", start_thread)
+    try:
+        window.start_rock_and_roll()
+        assert l_kept == ["a 5.5"]
+        assert take_length_a(d_file["obj"]) == pytest.approx(5.5)
+        text = take_report_text(d_file["obj"])
+        assert "| a 5.5 | R&R 1.1 |" in take_report_models(text) and "chosen **a 5.5**: the better one." in text
+        assert 'model "a 5.5" brought back' in text and "stopped: Done." in text
+    finally:
+        window.deleteLater()
+
+
 def test_without_model_or_file(chat):
     window, _ = chat([], obj=cryspy.str_to_globaln("global_"))
     window.assistant = None
@@ -456,3 +611,19 @@ def test_rock_and_roll_in_real_threads(qapp):
     finally:
         window.shutdown()
         window.deleteLater()
+
+
+def test_rock_and_roll_does_not_ask_r_f2_of_a_powder():
+    """R&R asked the assistant again and again for R_F2 of a powder pattern,
+    which has chi_sq/n only."""
+    from cryspy_editor.widgets.assistant_rock_and_roll import RR_PROMPT
+    assert "a powder pattern has chi_sq/n only" in RR_PROMPT
+
+
+def test_rock_and_roll_compares_models_with_and_without_an_atom_in_doubt():
+    """Ti of Ho2Ti2O7 (Ti4+ by the charge balance) got a negative
+    susceptibility: R&R compares the models with and without it and says
+    why it keeps one."""
+    from cryspy_editor.widgets.assistant_rock_and_roll import RR_PROMPT
+    assert "with and without the magnetic part of an atom in doubt" in RR_PROMPT
+    assert "keep both atoms and say why" in RR_PROMPT

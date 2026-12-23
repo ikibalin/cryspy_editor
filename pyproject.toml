@@ -19,10 +19,14 @@ classifiers = [
 # cryspy[all]: the editor shows every visualization of CrysPy (matplotlib
 # plots, the 3D view of crystal structures), which are optional extras there.
 # PyQtWebEngine shows the 3D view (a py3Dmol page).
+# PyQt5 5.15.12 (released with PyQtWebEngine 5.15.8 on 2026-12-22) crashes
+# when QApplication is made on Linux (segmentation fault or abort, also with
+# QT_QPA_PLATFORM=offscreen or minimal), while 5.15.11 with the same Qt
+# 5.15.19 and PyQt5-sip 12.20.2 works; lift the limits after a fixed release.
 dependencies = [
   'cryspy[all]>=0.22.0',
-  'pyqt5>=5.15',
-  'PyQtWebEngine>=5.15',
+  'pyqt5>=5.15,<5.15.12',
+  'PyQtWebEngine>=5.15,<5.15.8',
   'matplotlib',
   'numpy',
 ]
