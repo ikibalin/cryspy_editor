@@ -108,12 +108,9 @@ def take_report_state(text: str) -> str:
 
 def form_fit_line(cryspy_object) -> str:
     """chi_sq/n of every experiment of the object in one line, by the
-    program (cryspy.assistant.form_fit_summary: one calculation); "" with
-    an older CrysPy or when the calculation cannot be made."""
-    try:
-        from cryspy.assistant import form_fit_summary
-    except ImportError:
-        return ""
+    program (cryspy.assistant.form_fit_summary: one calculation); "" when
+    the calculation cannot be made."""
+    from cryspy.assistant import form_fit_summary
     try:
         return form_fit_summary(cryspy_object)
     except Exception:  # noqa: BLE001 - the model is kept without the numbers

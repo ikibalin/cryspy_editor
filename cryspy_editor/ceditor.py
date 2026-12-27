@@ -57,7 +57,6 @@ from cryspy_editor.widgets.cryspy_objects import (
     check_function_for_procedure,
     get_plot_functions_for_data_loop_item,
     check_function_reserved_for_cryspy_editor,
-    split_menu_path,
 )
 from cryspy_editor.widgets.ui_assistant import AssistantController
 
@@ -70,7 +69,7 @@ from cryspy_editor.settings import (
 from cryspy_editor import update_check
 from cryspy_editor import error_guard
 
-from cryspy import __version__ as cryspy_version
+from cryspy import __version__ as cryspy_version, split_menu_path
 from cryspy_editor import __version__ as cryspy_editor_version
 
 

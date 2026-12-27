@@ -11,9 +11,6 @@ from cryspy_editor.widgets.w_structure_view import (
     WStructureView, has_structure_view)
 
 pytest.importorskip("py3Dmol")
-pytestmark = pytest.mark.skipif(
-    w_structure_view.StructureViewSettings is None,
-    reason="CrysPy without the 3D view")
 
 F_CRYSTAL = cryspy.find_example_file("crystal_Ho2Ti2O7.rcif")
 
