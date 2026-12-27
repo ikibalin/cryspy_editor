@@ -9,8 +9,6 @@ import traceback
 
 from PyQt5 import QtCore
 
-import cryspy
-
 from cryspy_editor import error_guard
 
 

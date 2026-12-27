@@ -11,7 +11,7 @@ from cryspy_editor.widgets.assistant_commands import (
 from cryspy_editor.widgets.assistant_tools import D_TOOLS
 
 from test_assistant import RCIF, make_assistant, reply
-from test_assistant_agent import final, step
+from test_assistant_agent import final
 
 
 def test_parse_command():

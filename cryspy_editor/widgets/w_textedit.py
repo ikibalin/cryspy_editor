@@ -1,4 +1,3 @@
-from typing import Callable, NoReturn
 import numpy
 from PyQt5 import QtWidgets, QtCore, QtGui
 import cryspy_editor.widgets.ui_setting as ui_setting
@@ -17,7 +16,6 @@ from cryspy_editor.widgets.function_ascii_to_table import (
 from cryspy_editor.widgets.function_dictionary import (
     get_d_names_inline,
     get_d_names_table,
-    get_d_digit_number,
 )
 from cryspy_editor.widgets.function_table_operation import (
     redefine_inline_parameters,

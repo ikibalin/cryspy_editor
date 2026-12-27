@@ -76,7 +76,7 @@ class WObjectPanel(QtWidgets.QTreeWidget):
         mimeData.setText(rcif)
 
         drag.setMimeData(mimeData)
-        dropAction = drag.exec_(QtCore.Qt.MoveAction)
+        drag.exec_(QtCore.Qt.MoveAction)
 
     # def dropEvent(self, e):
     #     print("drop: ", e.mimeData().text())

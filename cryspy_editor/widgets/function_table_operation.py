@@ -5,7 +5,6 @@ from cryspy_editor.widgets.procedures import (
     procedure_equiv_hkl,
     procedure_column_del,
     L_OPERATION,
-    estimate_expression,
     evaluate_expression,
     procedure_column_sort,
     procedure_column_general,
@@ -249,8 +248,6 @@ def redefine_inline_parameters(d_np_table):
 
 
 def xy_to_plot(D_NP_TABLE):
-    l_name = D_NP_TABLE[" table_names"]
-
     D_OUT = {"x": [], "y": [], "name_x": "", "name_y": ""}
 
     np_y, flag_y, name_y = take_val("y", D_NP_TABLE)

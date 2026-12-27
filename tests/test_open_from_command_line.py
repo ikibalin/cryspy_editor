@@ -5,7 +5,6 @@ import subprocess
 import sys
 
 import numpy
-import pytest
 
 from cryspy_editor import settings
 from cryspy_editor.__main__ import parse_arguments

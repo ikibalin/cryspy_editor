@@ -1,6 +1,6 @@
 """WEditCif class."""
 import re
-from typing import Callable, NoReturn, Optional
+from typing import Callable, Optional
 from PyQt5 import QtWidgets, QtCore, QtGui
 import cryspy
 import cryspy_editor.widgets.ui_setting as ui_setting

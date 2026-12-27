@@ -2,7 +2,7 @@
 Define actions and toolbars for procedures
 """
 # import logging
-from typing import List, Callable
+from typing import Callable
 
 from cryspy import GlobalN, DataN, LoopN, ItemN, load_packages, L_FUNCTION, group_procedures_for_menu
 load_packages()
