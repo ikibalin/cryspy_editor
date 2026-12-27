@@ -26,6 +26,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_ASSISTANT,
     RR_LIMIT,
     RR_LONG_MEMORY,
+    RR_MODEL_BY_KEY,
     RR_NO_FORMAT,
     RR_NO_PLAN,
     RR_NO_CANCEL,
@@ -35,6 +36,7 @@ from cryspy_editor.widgets.assistant_rock_and_roll import (
     RR_QUESTION,
     RR_REPEATED,
     RockAndRoll,
+    asks_model_action,
     form_assistant_guide,
     is_cancel,
 )
@@ -283,6 +285,30 @@ def test_rock_and_roll_reads_the_results_of_the_steps_and_does_not_repeat():
     assert "[summarize_object] setup: temperature 1.8" in prompt and "the end of the steps" in prompt
     assert RR_REPEATED in model.llm.l_messages[2][-1]["content"]
     assert d_turn["request"] == "What is the temperature?"
+
+
+def test_a_request_to_save_a_model_is_given_as_the_key():
+    """In a run R&R asked the assistant "Save the current model as
+    'chi11_iso' ...", and the assistant spent its steps looking for a way to
+    do it: R&R is told once that the program saves the models from its keys."""
+    request = "Save the current model as 'chi11_iso' (chi_sq/n = 976). Then set the type Cani and refine."
+    assert asks_model_action(request, [])
+    assert asks_model_action("Restore the model ciso and refine kappa.", ["ciso"])
+    assert not asks_model_action("Restore the parameters before the last refinement.", ["ciso"])
+    assert not asks_model_action("Refine the scale and save nothing.", [])
+    model = make_model([turn("Calculate the model."), turn(request),
+                        turn("Set the type Cani and refine.", save_model={"name": "chi11_iso", "why": "Ciso"})])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    d_turn = rock_and_roll.next_turn({"text": "chi_sq/n = 976"})
+    assert model.llm.l_messages[2][-1]["content"] == RR_MODEL_BY_KEY
+    assert d_turn["request"] == "Set the type Cani and refine."
+    assert d_turn["save_model"] == ("chi11_iso", "Ciso")
+    # with the key the request is taken as it is
+    model = make_model([turn("Calculate the model."), turn(request, save_model="chi11_iso")])
+    rock_and_roll = RockAndRoll(model)
+    rock_and_roll.next_turn(None)
+    assert rock_and_roll.next_turn({"text": "chi_sq/n = 976"})["request"] == request
 
 
 def test_an_answer_out_of_the_format_is_asked_again():
