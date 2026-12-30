@@ -15,6 +15,7 @@ on the object of the file, so History and Undo keep the state before every
 request.
 """
 import inspect
+import re
 import time
 from typing import Optional
 
@@ -199,12 +200,31 @@ RR_REPEATED = ("You sent this request before in this session and the reply is ab
                "again. Use what the replies gave, ask for something else (another action, another "
                "experiment) or stop.")
 N_MAX_REPEATED = 5  # the last requests of R&R compared with a new one
+MODEL_KEYS = ("save_model", "restore_model", "choose_model")
+# a request that asks the assistant to keep the model under a name, or to bring back or choose a
+# model of the session by its name: the program does it from the keys of the turn (once refused)
+RE_SAVE_MODEL_REQUEST = re.compile(r"\b(save|keep|store)\b[^.;]*?\bmodel\b[^.;]*?\b(as|named|called)\b")
+RE_RESTORE_MODEL_REQUEST = re.compile(r"\b(restore|bring back|go back to|return to|choose|select|switch to)\b")
+RR_MODEL_BY_KEY = ("The AI Assistant cannot save, bring back or choose the models of your session: the program "
+                   "does it from your keys \"save_model\", \"restore_model\" and \"choose_model\" of this turn. "
+                   "Give the key, and in \"request\" only the work of the assistant.")
 RR_NO_REQUEST = f"{RR_LABEL} gave neither a request nor a reason to stop."
 # once in a turn: an answer that is not the JSON object of the format (cut at the
 # limit of the tokens, or text) does not end the session
 RR_NO_FORMAT = ("Your answer is not one JSON object with \"request\" or \"stop\": it may have been cut. Answer "
                 "again in the format, with a short \"analysis\" and \"report_add\" (\"\" when nothing is new).")
 RR_LIMIT = f"The limit of {{n}} requests of {RR_LABEL} in one session is reached."
+
+
+def asks_model_action(request: str, l_model: list) -> bool:
+    """The request asks the AI Assistant to save the model under a name
+    ("Save the current model as 'chi11_iso'"), or to bring back or choose
+    a model saved in the session (l_model) by its name."""
+    text = " ".join(request.lower().split())
+    if RE_SAVE_MODEL_REQUEST.search(text):
+        return True
+    return RE_RESTORE_MODEL_REQUEST.search(text) is not None and any(
+        name.lower() in text for name in l_model if name)
 
 
 def is_cancel(answer: str) -> bool:
@@ -369,6 +389,10 @@ class RockAndRoll:
             d_turn = take_json_object(self.chat(messages)) or {}
         elif not self.flag_question and self.is_repeated(str(d_turn.get("request") or "")):  # once
             messages.append({"role": "user", "content": RR_REPEATED})
+            d_turn = take_json_object(self.chat(messages)) or {}
+        elif not self.flag_question and not any(d_turn.get(key) for key in MODEL_KEYS) and asks_model_action(
+                str(d_turn.get("request") or ""), list(self.d_model_text)):  # once
+            messages.append({"role": "user", "content": RR_MODEL_BY_KEY})
             d_turn = take_json_object(self.chat(messages)) or {}
         if not str(d_turn.get("request") or "").strip() and not str(d_turn.get("stop") or "").strip():  # once
             messages.append({"role": "user", "content": RR_NO_FORMAT})

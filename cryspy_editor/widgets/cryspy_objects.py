@@ -2,56 +2,20 @@
 Define actions and toolbars for procedures
 """
 # import logging
-from typing import List, Callable
+from typing import Callable
 
-from cryspy import GlobalN, DataN, LoopN, ItemN, load_packages, L_FUNCTION
+from cryspy import GlobalN, DataN, LoopN, ItemN, load_packages, L_FUNCTION, group_procedures_for_menu
 load_packages()
 from cryspy import L_FUNCTION_ADD
 
 
 
-def split_menu_path(menu_path: str) -> list:
-    """Parts of a menu given as a path: "File > Import > FullProf" ->
-    ["File", "Import", "FullProf"] (cryspy.split_menu_path)."""
-    try:
-        from cryspy import split_menu_path as split_cryspy
-    except ImportError:  # CrysPy before menu paths; remove after its release
-        return [part.strip() for part in menu_path.split(">") if part.strip() != ""]
-    return split_cryspy(menu_path)
-
-
 def cryspy_procedures_to_dictionary(l_func_external: list):
-    d_procedures = {}
+    """{menu path: procedures} by the names and the "Menu:" lines of the
+    docstrings (cryspy.group_procedures_for_menu)."""
     l_func = [func for func in L_FUNCTION+L_FUNCTION_ADD if check_function_for_procedure(func)]
     l_func.extend(l_func_external)
-    try:  # menus by names and "Menu:" lines of the docstrings (CrysPy)
-        from cryspy import group_procedures_for_menu
-    except ImportError:  # CrysPy before menus.py; remove after its release
-        group_procedures_for_menu = None
-    if group_procedures_for_menu is not None:
-        return group_procedures_for_menu(l_func)
-
-    l_func_name = [
-        func.__name__.replace("_", " ").title().replace("Mempy", "MEMPy")\
-            .replace("Rhochi", "RhoChi").replace("Calc ", "Calculate ")
-        for func in l_func]
-
-    l_first_word = [func_name.split(" ")[0] for func_name in l_func_name]
-    s_first_word = set(l_first_word)
-
-    d_procedures["Unsorted procedures"] = []
-
-    for first_word in s_first_word:
-        if l_first_word.count(first_word) != 1:
-            d_procedures[first_word] = []
-
-    keys = d_procedures.keys()
-    for func, first_word in zip(l_func, l_first_word):
-        if first_word in keys:
-            d_procedures[first_word].append(func)
-        else:
-            d_procedures["Unsorted procedures"].append(func)
-    return d_procedures
+    return group_procedures_for_menu(l_func)
 
 
 def get_plot_functions_for_data_loop_item(l_func_external: list):

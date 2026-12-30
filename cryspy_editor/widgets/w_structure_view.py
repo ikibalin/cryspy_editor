@@ -16,10 +16,7 @@ try:  # must be imported before QApplication is created
 except ImportError:
     QWebEngineView = None
 
-try:
-    from cryspy import StructureViewSettings
-except ImportError:  # CrysPy without the 3D view
-    StructureViewSettings = None
+from cryspy import StructureViewSettings
 
 # 3Dmol.js bundled with the editor: the view works without internet
 F_JS = os.path.join(os.path.dirname(__file__), "js", "3Dmol-min.js")
@@ -29,8 +26,7 @@ HIDDEN_FIELDS = ("width", "height")
 
 def has_structure_view(item) -> bool:
     """The item can be shown in 3D (any CrysPy class with the method)."""
-    return (StructureViewSettings is not None and
-            callable(getattr(type(item), "get_structure_view_html", None)))
+    return callable(getattr(type(item), "get_structure_view_html", None))
 
 
 class WStructureView(QtWidgets.QWidget):

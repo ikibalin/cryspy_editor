@@ -861,12 +861,19 @@ class Assistant:
         l_tried = []  # every action done, also the failed ones corrected after, in order (book of complaints)
         flag_object_changed = False
         l_todo = decision["actions"]
+        l_left = []  # chosen beyond the limit MAX_STEPS: done after by the agent loop, or told
         for i_retry in range(MAX_RETRIES + 1):
             l_error = []
             for action, arguments in l_todo:
                 key = (action, json.dumps(arguments, sort_keys=True, default=str))
-                if key in l_done or len(l_done) >= MAX_STEPS:
+                if key in l_done:
                     continue
+                if len(l_done) >= MAX_STEPS:
+                    if (action, arguments) not in l_left:
+                        l_left.append((action, arguments))
+                    continue
+                if (action, arguments) in l_left:  # sent again with the corrected actions
+                    l_left.remove((action, arguments))
                 l_done.append(key)
                 if action == "get_help" and not arguments.get("query"):
                     arguments = dict(arguments, query=request_en)
@@ -893,12 +900,19 @@ class Assistant:
                 break
             s_error = "\n".join(f"{action} {json.dumps(arguments, default=str)}: {result}"
                                 for action, arguments, result in l_error)
+            s_left = (f", except {len(l_left)} left out by the limit of {MAX_STEPS} actions of a request (they are "
+                      "done after the corrected ones)" if l_left else "")
             messages.append({"role": "assistant", "content": raw})
             messages.append({"role": "user", "content": (
-                f"These actions were not done:\n{s_error}\nThe other actions are done. Respond with the corrected "
-                'actions only: {"actions": [...]}.')})
+                f"These actions were not done:\n{s_error}\nThe other actions are done{s_left}. Respond with the "
+                'corrected actions only: {"actions": [...]}.')})
             raw = self.model.chat(messages, flag_json=True)
             l_todo = take_decision(raw)["actions"]
+        if l_left and self.dialog is None and "get_recipe" in D_TOOLS:
+            # the actions beyond the limit are done by the agent loop, which goes on from all the results
+            return self.ask_step_by_step(question, cryspy_object, [], on_action, on_step,
+                                         l_done=l_action, flag_changed=flag_object_changed,
+                                         request_en=request_en, l_next=l_left)
         # "hi" or "what else do you know?" sent to 'get_help' by the model: the help is about
         # CrysPy, not about the assistant, which describes itself
         if self.dialog is None and l_action and all(action == "get_help" for action, _, _ in l_action):
@@ -943,6 +957,10 @@ class Assistant:
             text = answer if text == "" else f"{text}\n\n{answer}"
         if text == "":
             text = "No answer: try to ask in other words."
+        if l_left:  # beyond the limit and not done by the agent loop: never dropped without a word
+            text += (f"\n\nNot done (more than {MAX_STEPS} actions in one request): "
+                     + "; ".join(f"{action} {json.dumps(arguments, default=str)}" for action, arguments in l_left)
+                     + ". Ask for them again.")
         complaint = self.take_complaints(question, l_tried, decision.get("complaint", ""))
         if complaint:
             text = f"{text}\n\n{form_complaint_note(complaint)}"
@@ -1058,15 +1076,19 @@ class Assistant:
     def ask_step_by_step(self, question: str, cryspy_object, l_first: list,
                          on_action: Optional[Callable] = None,
                          on_step: Optional[Callable] = None, l_done: Optional[list] = None,
-                         flag_changed: bool = False, request_en: Optional[str] = None) -> dict:
+                         flag_changed: bool = False, request_en: Optional[str] = None,
+                         l_next: Optional[list] = None) -> dict:
         """The request is done by the agent loop (assistant_agent.Agent):
         one action at a time, each chosen after the result of the previous
         one. l_first: the actions chosen already (get_recipe); l_done:
         [(name, arguments, result)] of the actions done already for this
-        request (flag_changed: they changed the object). on_step(text):
-        the steps are shown to the user as they go; the reply then has only
-        the end (its "text"), the history of the chat keeps all. request_en:
-        the request in English when it was translated already."""
+        request (flag_changed: they changed the object); l_next: [(name,
+        arguments)] chosen already and not done (beyond the limit of ask),
+        done first. The actions done already do not take the steps of the
+        loop (setting max_steps). on_step(text): the steps are shown to the
+        user as they go; the reply then has only the end (its "text"), the
+        history of the chat keeps all. request_en: the request in English
+        when it was translated already."""
         self.flag_stop = False
         if request_en is None:
             request_en = translate_to_english(self.model, question)
@@ -1078,12 +1100,12 @@ class Assistant:
             l_action = [action for action in l_action if action != "get_recipe"]
         elif l_first[0][0] == WRITE_RECIPE:  # writing a recipe changes nothing in the file
             l_action = [action for action in l_action if not D_TOOLS[action].flag_object_changed]
-        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object, max_steps=max_steps,
-                      flag_complaint=is_collecting_complaints())
+        agent = Agent(self.model, self.run_tool_checked, l_action, take_json_object,
+                      max_steps=max_steps + len(l_done or []), flag_complaint=is_collecting_complaints())
         out = agent.run(form_system_prompt(cryspy_object), self.history[-MAX_HISTORY_MESSAGES:],
                         add_request_methods(question, cryspy_object, request_en),
                         cryspy_object, on_action=on_action, should_stop=lambda: self.flag_stop,
-                        l_first=l_first, on_step=on_step, l_done=l_done)
+                        l_first=l_first + list(l_next or []), on_step=on_step, l_done=l_done)
         out["flag_object_changed"] = out["flag_object_changed"] or flag_changed
         return self.form_agent_reply(agent, question, out, on_step)
 

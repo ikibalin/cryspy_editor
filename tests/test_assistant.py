@@ -188,13 +188,32 @@ def test_list_parameters_and_history():
     assert len(assistant.model.llm.l_messages[-1]) == 1 + 2 + 1
 
 
-def test_number_of_actions_is_limited():
+def test_actions_beyond_the_limit_of_a_request_are_done_by_the_agent():
+    """Ten actions at once: those beyond MAX_STEPS were dropped without a
+    word, and R&R asked for them again and again. The agent loop does
+    them, then the model answers from all the results."""
     obj = cryspy.str_to_globaln(RCIF)
     # ten different patterns, all matching (no match is an error, corrected by the model)
     l_step = [("list_parameters", {"pattern": "cell.length_a"[:ind + 1]}) for ind in range(10)]
+    assert len(l_step) > assistant_module.MAX_STEPS
+    assistant = make_assistant([reply(*l_step), reply(answer="ok")])
+    result = assistant.ask("loop", obj)
+    assert [(action, arguments) for action, arguments, _ in result["actions"]] == l_step
+    assert result["text"].endswith("ok")
+
+
+def test_actions_beyond_the_limit_are_told_without_the_agent_loop(monkeypatch):
+    """Without the agent loop (no tool get_recipe) the actions beyond
+    MAX_STEPS are named in the reply, not dropped without a word."""
+    monkeypatch.delitem(assistant_module.D_TOOLS, "get_recipe")
+    obj = cryspy.str_to_globaln(RCIF)
+    l_step = [("list_parameters", {"pattern": "cell.length_a"[:ind + 1]}) for ind in range(8)]
     assistant = make_assistant([reply(*l_step), reply(answer="ok")])
     result = assistant.ask("loop", obj)
     assert len(result["actions"]) == assistant_module.MAX_STEPS
+    assert "Not done (more than" in result["text"]
+    for _, arguments in l_step[assistant_module.MAX_STEPS:]:
+        assert json.dumps(arguments) in result["text"]
 
 
 def test_repeated_action_is_done_once():
@@ -450,7 +469,7 @@ def test_prompt_sends_one_by_one_requests_to_the_tool_of_cryspy():
     if module.ONE_BY_ONE in module.D_TOOLS:
         assert f'"action": "{module.ONE_BY_ONE}"' in prompt
         assert "'*' for all parameters" in prompt
-        from cryspy_editor.widgets.assistant_tools import ACTION_CLASSES, is_answer_tool
+        from cryspy_editor.widgets.assistant_tools import is_answer_tool
         assert is_answer_tool(module.ONE_BY_ONE)
     else:
         assert module.form_one_by_one_rule() == ""

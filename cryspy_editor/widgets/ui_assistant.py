@@ -126,7 +126,7 @@ def form_hint_html(memory_gb) -> str:
     index = take_recommended_index(memory_gb)
     ls_rows = []
     for ind, (min_memory, models, size) in enumerate(L_RECOMMENDED_MODELS):
-        s_memory = f"&lt; 8 GB" if min_memory == 0 else f"{min_memory} GB and more"
+        s_memory = "&lt; 8 GB" if min_memory == 0 else f"{min_memory} GB and more"
         cells = [s_memory, html.escape(models), size]
         if ind == index:
             cells = [f"<b>{cell}</b>" for cell in cells]

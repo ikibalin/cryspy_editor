@@ -6,7 +6,6 @@ import subprocess
 import sys
 import time
 
-import cryspy
 import pytest
 from PyQt5 import QtWidgets
 

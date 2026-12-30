@@ -3,7 +3,6 @@ import sys
 import random
 import string
 
-import numpy
 from typing import Union, NoReturn
 from types import FunctionType
 
@@ -57,7 +56,6 @@ from cryspy_editor.widgets.cryspy_objects import (
     check_function_for_procedure,
     get_plot_functions_for_data_loop_item,
     check_function_reserved_for_cryspy_editor,
-    split_menu_path,
 )
 from cryspy_editor.widgets.ui_assistant import AssistantController
 
@@ -70,11 +68,11 @@ from cryspy_editor.settings import (
 from cryspy_editor import update_check
 from cryspy_editor import error_guard
 
-from cryspy import __version__ as cryspy_version
+from cryspy import __version__ as cryspy_version, split_menu_path
 from cryspy_editor import __version__ as cryspy_editor_version
 
 
-import os, sys, subprocess
+import subprocess
 
 # Cmd+. on macOS (the usual stop key there), Ctrl+. elsewhere; Esc as well.
 STOP_SHORTCUT = "Ctrl+."
@@ -188,7 +186,6 @@ def form_way(tree_widget_item: QtWidgets.QTreeWidgetItem):
 def form_dict_tree_for_rcif_object(rcif_object: GlobalN):
     dict_rcif = {}
     if isinstance(rcif_object, (GlobalN, DataN)):
-        l_name = [item.get_name() for item in rcif_object.items]
         for item in rcif_object.items:
             name = item.get_name()
             key_name = f"ITEM_{name:}"
@@ -459,7 +456,6 @@ class CMainWindow(QMainWindow):
                 widget.rewrite_item_by_printed_text()
 
     def run_calculations(self):  # d_info: dict = None
-        thread = self.cthread
         self.text_edit.setText(
             "Calculations are running ... "
             f"(Stop: the red button or {STOP_SHORTCUT_TEXT})")
@@ -1413,11 +1409,9 @@ class CMainWindow(QMainWindow):
 
     @QtCore.pyqtSlot(QtWidgets.QTreeWidgetItem, int)
     def item_clicked_on_w_object_panel(self, *argv):
-        rcif_object = self.rcif_object
         tree_widget_item = argv[0]
         way_item = form_way(tree_widget_item)
         if way_item is not None:
-            item = take_item(rcif_object, way_item)
             self.renew_w_item_tabs(way_item)
         else:
             self.renew_w_object_panel()

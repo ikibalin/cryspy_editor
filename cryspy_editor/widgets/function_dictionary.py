@@ -1,5 +1,4 @@
 import os
-from typing import Union
 
 
 def upload_d_names_by_file(f_name:str, d_names: dict, func_to_values: callable = lambda x: x):
@@ -20,7 +19,7 @@ def upload_d_names_by_file(f_name:str, d_names: dict, func_to_values: callable =
             continue
         try:
             l_val = func_to_values(l_val)
-        except Exception as e:
+        except Exception:
             continue
         d_names[key_name] = l_val
 

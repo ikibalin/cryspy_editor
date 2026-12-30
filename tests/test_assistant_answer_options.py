@@ -1,6 +1,5 @@
 """Possible answers of a question written by the model in its answer are
 shown as buttons; the user clicks one or types another answer."""
-import json
 
 import cryspy
 import pytest

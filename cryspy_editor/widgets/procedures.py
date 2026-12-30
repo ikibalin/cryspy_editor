@@ -17,7 +17,6 @@ from cryspy_editor.widgets.function_dictionary import (
     transform_name_to_table_name,
 )
 from PyQt5 import QtWidgets
-import cryspy_editor.widgets.ui_setting as ui_setting
 
 L_OPERATION_IN = [">", "<", "=="]
 
@@ -347,7 +346,6 @@ def procedure_group_hkl(s_line: str, d_np_table: dict):
             * len(l_inx_equiv)
         )
 
-    np_arg = numpy.array(l_arg, dtype=int)
     for name in d_np_table[" table_names"]:
         d_np_table[name] = d_np_table[name][l_arg]
     d_np_table[" table_colors"] = l_table_colors
